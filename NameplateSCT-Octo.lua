@@ -1,4 +1,4 @@
--- NameplateSCT-Octo v2.7
+-- NameplateSCT-Octo v3.1
 -- Original addon: Nameplate Scrolling Combat Text by mpstark and Justwait
 --   https://www.curseforge.com/wow/addons/nameplate-scrolling-combat-text
 -- WotLK 3.3.5a version: NameplateSCT_WoTLK by bkader (MIT license)
@@ -11,18 +11,41 @@
 ------------------------------------------------------------
 -- SETTINGS
 ------------------------------------------------------------
+local VERSION = "3.1"
 local defaults = {
   fontSize=20, offTargetSize=15, offTargetAlpha=0.5, alpha=1,
   critScale=1.5, smallHitsScale=0.66, smallHits=true,
-  showHeals=true, showOverkill=false, showDots=true, showMisses=true, showPet=false, showIcon=true,
+  showHeals=true, showOverkill=false, showDots=true, showMisses=true, showPet=false, showTotem=true, showIcon=true,
   personal=false, hideBlizzard=true, showAuras=true, showMana=true,
   personalScroll=true, area="left", inSize=20, noteSize=16,
   truncate=true, truncateLetter=true, commaSeparate=true,
-  animSpeed=1, riseDist=75, minimapAngle=45, debug=false,
+  animSpeed=1, riseDist=75, debug=false,
+  palette="default", showTags=true, mergeHits=true, mergeWindow=0.3, maxNumbers=40, minDamage=0,
+  procScale=1.5, versionCheck=true,
+  styleHit="fountain", styleCrit="up", styleIn="up", styleNote="up", styleProc="fountain",
+  alertHP=true, alertMana=true, lowHealthPct=35, lowManaPct=20, alertRepeat=10,
+  soundHP="RaidWarning", soundMana="TellMessage", soundProc="off",
+  hiddenSpells={}, cdWatch={},
+  procs={ ["clearcasting"]=true, ["shadow trance"]=true, ["backlash"]=true, ["elemental mastery"]=true,
+          ["nature's swiftness"]=true, ["presence of mind"]=true, ["arcane power"]=true, ["innervate"]=true },
 }
--- DB is a placeholder until VARIABLES_LOADED swaps in the real saved table.
+-- deep copy (settings contain small tables; every profile needs its own copy)
+local function Copy(v)
+  if type(v) ~= "table" then return v end
+  local t = {}
+  for k,x in pairs(v) do t[k] = Copy(x) end
+  return t
+end
+-- ROOT = the whole saved file (profiles, which profile each character uses, learned icons, minimap angle).
+-- DB   = the profile in use right now. Both are placeholders until VARIABLES_LOADED.
+local ROOT = {}
 local DB = {}
-for k,v in pairs(defaults) do DB[k]=v end
+for k,v in pairs(defaults) do DB[k] = Copy(v) end
+-- NS = this addon's internal table: lets the parts below call each other without a pile of locals
+local NS = {}
+-- counters for /nsct report, and the last chat lines that mention heals (for /nsct lines)
+local STAT = { cl=0, chat=0 }
+local lineLog = {}
 
 local FONT = "Fonts\\FRIZQT__.TTF"
 local function Msg(t) DEFAULT_CHAT_FRAME:AddMessage("|cffffff00NSCT:|r "..tostring(t)) end
@@ -78,8 +101,22 @@ end
 local COL = {
   own="00FFFF", totem="FF8000", pet="CC8400", heal="4DFF4D",
   miss="FFFFFF", overkill="FF2020", taken="FFFF40",
-  buff="FFD100", debuff="CC66FF", fade="AAAAAA", mana="4DA6FF",
+  buff="FFD100", debuff="CC66FF", fade="AAAAAA", mana="4DA6FF", proc="FF80FF", lowhp="FF66CC",
 }
+-- Colour sets. "okabe" is the Okabe-Ito colour-blind-safe set (no red, no brown, no green/red pairs).
+local PALETTES = {
+  default  = { own="00FFFF", totem="FF8000", pet="CC8400", heal="4DFF4D", miss="FFFFFF", overkill="FF2020",
+               taken="FFFF40", buff="FFD100", debuff="CC66FF", fade="AAAAAA", mana="4DA6FF", proc="FF80FF", lowhp="FF66CC" },
+  okabe    = { own="56B4E9", totem="E69F00", pet="CC79A7", heal="33D6A6", miss="FFFFFF", overkill="FF66CC",
+               taken="F0E442", buff="9FD8FF", debuff="CC79A7", fade="AAAAAA", mana="5599FF", proc="F0E442", lowhp="CC79A7" },
+  contrast = { own="FFFFFF", totem="FFB000", pet="AAAAAA", heal="66FF66", miss="FFFFFF", overkill="FF66FF",
+               taken="FFFF00", buff="FFFFFF", debuff="FF66FF", fade="888888", mana="66CCFF", proc="FFFF00", lowhp="FFFF00" },
+}
+local PAL_ORDER = { "default", "okabe", "contrast" }
+function NS.ApplyPalette()
+  local p = PALETTES[DB.palette] or PALETTES["default"]
+  for k,v in pairs(p) do COL[k] = v end
+end
 -- combat log miss types -> text shown
 local MISS_TEXT = { MISS="Miss", PARRY="Parry", DODGE="Dodge", BLOCK="Block", RESIST="Resist",
   IMMUNE="Immune", EVADE="Evade", DEFLECT="Deflect", ABSORB="Absorb", REFLECT="Reflect" }
@@ -166,6 +203,67 @@ local ICONS = {
   {"mind blast", "Interface\\Icons\\Spell_Shadow_UnholyFrenzy"},
   {"holy fire", "Interface\\Icons\\Spell_Holy_SearingLight"},
   {"smite", "Interface\\Icons\\Spell_Holy_HolySmite"},
+  -- more classes (last-resort list; your own spellbook and SuperWoW are used first, and icons are remembered)
+  {"bandage", "Interface\\Icons\\INV_Misc_Bandage_15"},
+  {"heroic strike", "Interface\\Icons\\Ability_Rogue_Ambush"},
+  {"mortal strike", "Interface\\Icons\\Ability_Warrior_SavageBlow"},
+  {"bloodthirst", "Interface\\Icons\\Spell_Nature_BloodLust"},
+  {"whirlwind", "Interface\\Icons\\Ability_Whirlwind"},
+  {"cleave", "Interface\\Icons\\Ability_Warrior_Cleave"},
+  {"execute", "Interface\\Icons\\INV_Sword_48"},
+  {"slam", "Interface\\Icons\\Ability_Warrior_DecisiveStrike"},
+  {"revenge", "Interface\\Icons\\Ability_Warrior_Revenge"},
+  {"sunder armor", "Interface\\Icons\\Ability_Warrior_Sunder"},
+  {"thunder clap", "Interface\\Icons\\Spell_Nature_ThunderClap"},
+  {"sinister strike", "Interface\\Icons\\Spell_Shadow_RitualOfSacrifice"},
+  {"backstab", "Interface\\Icons\\Ability_BackStab"},
+  {"eviscerate", "Interface\\Icons\\Ability_Rogue_Eviscerate"},
+  {"hemorrhage", "Interface\\Icons\\Spell_Shadow_LifeDrain"},
+  {"garrote", "Interface\\Icons\\Ability_Rogue_Garrote"},
+  {"rupture", "Interface\\Icons\\Ability_Rogue_Rupture"},
+  {"kidney shot", "Interface\\Icons\\Ability_Rogue_KidneyShot"},
+  {"cheap shot", "Interface\\Icons\\Ability_CheapShot"},
+  {"gouge", "Interface\\Icons\\Ability_Gouge"},
+  {"deadly poison", "Interface\\Icons\\Ability_Rogue_DualWeild"},
+  {"judgement", "Interface\\Icons\\Spell_Holy_RighteousFury"},
+  {"holy shock", "Interface\\Icons\\Spell_Holy_SearingLight"},
+  {"consecration", "Interface\\Icons\\Spell_Holy_InnerFire"},
+  {"exorcism", "Interface\\Icons\\Spell_Holy_Excorcism_02"},
+  {"holy light", "Interface\\Icons\\Spell_Holy_HolyBolt"},
+  {"flash of light", "Interface\\Icons\\Spell_Holy_FlashHeal"},
+  {"flash heal", "Interface\\Icons\\Spell_Holy_FlashHeal"},
+  {"greater heal", "Interface\\Icons\\Spell_Holy_GreaterHeal"},
+  {"lesser heal", "Interface\\Icons\\Spell_Holy_LesserHeal"},
+  {"prayer of healing", "Interface\\Icons\\Spell_Holy_PrayerOfHealing"},
+  {"renew", "Interface\\Icons\\Spell_Holy_Renew"},
+  {"power word: shield", "Interface\\Icons\\Spell_Holy_PowerWordShield"},
+  {"mind flay", "Interface\\Icons\\Spell_Shadow_SiphonMana"},
+  {"devouring plague", "Interface\\Icons\\Spell_Shadow_BlackPlague"},
+  {"starfire", "Interface\\Icons\\Spell_Arcane_StarFire"},
+  {"wrath", "Interface\\Icons\\Spell_Nature_AbolishMagic"},
+  {"moonfire", "Interface\\Icons\\Spell_Nature_StarFall"},
+  {"insect swarm", "Interface\\Icons\\Spell_Nature_InsectSwarm"},
+  {"rejuvenation", "Interface\\Icons\\Spell_Nature_Rejuvenation"},
+  {"regrowth", "Interface\\Icons\\Spell_Nature_ResistNature"},
+  {"healing touch", "Interface\\Icons\\Spell_Nature_HealingTouch"},
+  {"ferocious bite", "Interface\\Icons\\Ability_Druid_FerociousBite"},
+  {"maul", "Interface\\Icons\\Ability_Druid_Maul"},
+  {"swipe", "Interface\\Icons\\INV_Misc_MonsterClaw_03"},
+  {"multi-shot", "Interface\\Icons\\Ability_UpgradeMoonGlaive"},
+  {"serpent sting", "Interface\\Icons\\Ability_Hunter_Quickshot"},
+  {"mongoose bite", "Interface\\Icons\\Ability_Hunter_SwiftStrike"},
+  {"aimed shot", "Interface\\Icons\\INV_Spear_07"},
+  {"concussive shot", "Interface\\Icons\\Spell_Frost_Stun"},
+  {"searing pain", "Interface\\Icons\\Spell_Fire_SoulBurn"},
+  {"scorch", "Interface\\Icons\\Spell_Fire_SoulBurn"},
+  {"flamestrike", "Interface\\Icons\\Spell_Fire_SelfDestruct"},
+  {"arcane blast", "Interface\\Icons\\Spell_Arcane_Blast"},
+  {"siphon life", "Interface\\Icons\\Spell_Shadow_Requiem"},
+  {"shadowburn", "Interface\\Icons\\Spell_Shadow_ScourgeBuild"},
+  {"rain of fire", "Interface\\Icons\\Spell_Shadow_RainOfFire"},
+  {"hellfire", "Interface\\Icons\\Spell_Fire_Incinerate"},
+  {"thorns", "Interface\\Icons\\Spell_Nature_Thorns"},
+  {"retribution aura", "Interface\\Icons\\Spell_Holy_AuraOfLight"},
   {"arcane", "Interface\\Icons\\Spell_Nature_WispSplode"},
   {"totem", "Interface\\Icons\\Spell_Nature_StoneClawTotem"},
 }
@@ -173,9 +271,10 @@ local MELEE_FALLBACK = "Interface\\Icons\\Ability_MeleeDamage"
 -- Icons come from (1) SuperWoW SpellInfo(spellId) if available, (2) your own spellbook
 -- (works for any class), (3) the small built-in list above.
 local bookIcons = {}
+local bookIdx = {}     -- lowercase spell name -> spellbook slot (highest rank wins); used by cooldown alerts
 local function ScanSpellbook()
   if not (GetSpellName and GetSpellTexture) then return end
-  local found = {}
+  local found, idxs = {}, {}
   local books = { "spell", "pet" }
   for b=1, 2 do
     local i = 1
@@ -184,10 +283,25 @@ local function ScanSpellbook()
       if not n or n == "" then break end
       local t = GetSpellTexture(i, books[b])
       if t then found[string.lower(n)] = t end
+      if b == 1 then idxs[string.lower(n)] = i end
       i = i + 1
     end
   end
   bookIcons = found
+  bookIdx = idxs
+  for n, t in pairs(found) do NS.Learn(n, t) end
+end
+-- Icons are remembered between sessions and shared by all your characters:
+-- an alt can show icons for spells that only another character has in its spellbook.
+function NS.Learn(name, tex)
+  if not name or not tex or not ROOT.icons then return end
+  local l = string.lower(name)
+  if ROOT.icons[l] == tex then return end
+  if not ROOT.icons[l] then
+    ROOT.iconN = (ROOT.iconN or 0) + 1
+    if ROOT.iconN > 1200 then return end
+  end
+  ROOT.icons[l] = tex
 end
 -- a texture is only usable if it exists and is not the "?" placeholder
 local function GoodTex(t)
@@ -271,6 +385,11 @@ local function LookupName(key)
   if actionIcons[l] then return actionIcons[l] end
   if actionIcons[base] then return actionIcons[base] end
   if itemIcons[l] then return itemIcons[l] end
+  local lr = ROOT.icons
+  if lr then
+    if lr[l] then return lr[l] end
+    if lr[base] then return lr[base] end
+  end
   for i=1, table.getn(ICONS) do
     if string.find(l, ICONS[i][1], 1, true) then return ICONS[i][2] end
   end
@@ -297,7 +416,7 @@ local function IconFor(a, b, id, kind)
     local ok, n, r, tex = pcall(SpellInfo, id)
     if ok then
       tex = GoodTex(tex)           -- "?" textures are rejected and we keep looking
-      if tex then return tex end
+      if tex then NS.Learn(n, tex); return tex end
     end
   end
   if not isTotem then
@@ -411,18 +530,34 @@ local inAnchor = CreateFrame("Frame", nil, UIParent)
 inAnchor:SetWidth(1); inAnchor:SetHeight(1)
 local noteAnchor = CreateFrame("Frame", nil, UIParent)
 noteAnchor:SetWidth(1); noteAnchor:SetHeight(1)
+-- the third column is for ALERTS: procs, "cooldown ready", low health / low mana
+local procAnchor = CreateFrame("Frame", nil, UIParent)
+procAnchor:SetWidth(1); procAnchor:SetHeight(1)
 local scrollAreas = {
-  ["in"]  = { anchor=inAnchor,  queue={}, last=nil },
-  ["note"] = { anchor=noteAnchor, queue={}, last=nil },
+  ["in"]   = { anchor=inAnchor,   queue={}, last=nil, styleKey="styleIn" },
+  ["note"] = { anchor=noteAnchor, queue={}, last=nil, styleKey="styleNote" },
+  ["proc"] = { anchor=procAnchor, queue={}, last=nil, styleKey="styleProc" },
 }
+-- motion styles (each column, the damage numbers and the crits can have their own)
+--   up / down = straight line   fountain = sideways arc that falls   arc = rainbow hump   static = stays, then fades
+local STYLE_LIST = { "up", "down", "fountain", "arc", "static" }
+local PLATE_ANIM  = { up="verticalUp", down="verticalDown", fountain="fountain", arc="arc", static="static" }
+local SCROLL_ANIM = { up="scroll", down="scrolldown", fountain="fountain", arc="arc", static="static" }
 local function PlaceAreas()
   local a = DB.area or "left"
   local ix, iy, nx, ny = -260, -40, 260, -40
+  local px, py = DB.procX or 0, DB.procY or 120
   if a == "right" then ix, nx = 260, -260
   elseif a == "center" then ix, nx = 0, -260
-  elseif a == "custom" and DB.areaX then ix = DB.areaX; iy = DB.areaY or -40; nx = -ix; ny = iy end
+  elseif a == "custom" then
+    ix = DB.inX or DB.areaX or -260; iy = DB.inY or DB.areaY or -40
+    nx = DB.noteX or (DB.areaX and -DB.areaX) or 260; ny = DB.noteY or DB.areaY or -40
+  end
+  NS.pos = { ix, iy, nx, ny }
   inAnchor:ClearAllPoints();   inAnchor:SetPoint("CENTER", UIParent, "CENTER", ix, iy)
   noteAnchor:ClearAllPoints(); noteAnchor:SetPoint("CENTER", UIParent, "CENTER", nx, ny)
+  procAnchor:ClearAllPoints(); procAnchor:SetPoint("CENTER", UIParent, "CENTER", px, py)
+  if NS.PlaceHandles then NS.PlaceHandles(ix, iy, nx, ny, px, py) end
 end
 PlaceAreas()
 local SCROLL_SPEED = 100
@@ -450,6 +585,7 @@ local function Release(it)
 end
 
 local function Spawn(plate, text, size, alpha, col, anim, iconTex, dur, startY)
+  if anim ~= "scroll" and table.getn(active) >= (DB.maxNumbers or 40) then return nil end   -- performance cap
   if size < 8 then size = 8 end
   local it = GetItem()
   it.fs:SetFont(FONT, size, "OUTLINE")
@@ -483,16 +619,22 @@ local function ScrollAdd(key, text, size, alpha, col, icon)
   if table.getn(ar.queue) >= 15 then table.remove(ar.queue, 1) end
   table.insert(ar.queue, { text=text, size=size, alpha=alpha, col=col, icon=icon })
 end
+local SCROLL_KEYS = { "in", "note", "proc" }
 local function ScrollPump()
-  local keys = { "in", "note" }
-  for k=1, 2 do
-    local ar = scrollAreas[keys[k]]
+  for k=1, 3 do
+    local ar = scrollAreas[SCROLL_KEYS[k]]
     local nxt = ar.queue[1]
     if nxt then
       local last = ar.last
-      if (not last) or last.dead or (last.t * SCROLL_SPEED >= nxt.size + 4) then
+      local style = DB[ar.styleKey] or "up"
+      local ready
+      if (not last) or last.dead then ready = true
+      elseif style == "up" or style == "down" then ready = (last.t * SCROLL_SPEED >= nxt.size + 4)   -- room in the column
+      elseif style == "static" then ready = (last.t >= last.dur * 0.9)                              -- one at a time, same spot
+      else ready = (last.t >= 0.45) end
+      if ready then
         table.remove(ar.queue, 1)
-        ar.last = Spawn(ar.anchor, nxt.text, nxt.size, nxt.alpha, nxt.col, "scroll", nxt.icon, 2.0, 0)
+        ar.last = Spawn(ar.anchor, nxt.text, nxt.size, nxt.alpha, nxt.col, SCROLL_ANIM[style] or "scroll", nxt.icon, 2.0, 0)
       end
     end
   end
@@ -509,9 +651,39 @@ end
 -- Small-hit tracking
 local numEv, lastTime, runAvg = 0, nil, 0
 
+-- Rapid ticks (DoTs, totem and pet hits) on the same plate are held for a moment and shown as ONE number.
+local mergeBuf = {}
+-- small text after the number: "!" for crits, "(glancing, 40 absorbed ...)", "x3" for merged ticks
+local function TagText(rec)
+  local s = ""
+  if rec.crit then s = "!" end
+  local p = ""
+  if rec.glance then p = p..", glancing" end
+  if rec.crush then p = p..", crushing" end
+  if rec.absorb then p = p..", "..Format(rec.absorb).." absorbed" end
+  if rec.resist then p = p..", "..Format(rec.resist).." resisted" end
+  if rec.block then p = p..", "..Format(rec.block).." blocked" end
+  if p ~= "" then s = s.." ("..string.sub(p, 3)..")" end
+  if rec.merged and rec.merged > 1 then s = s.." x"..rec.merged end
+  return s
+end
+
 -- rec fields: name, amt, crit, kind (hit/dot/totem/pet/heal/taken/miss), spell, srcName, overkill, missType, self
+--             optional: absorb, resist, block, glance, crush, merged
 local function ShowRec(plate, rec)
   local kind = rec.kind
+  if DB.mergeHits and not rec.noMerge and not rec.self and rec.amt and (kind == "dot" or kind == "totem" or kind == "pet" or kind == "reflect") then
+    local key = tostring(plate).."|"..kind.."|"..tostring(rec.spell)
+    local e = mergeBuf[key]
+    if e then
+      e.rec.amt = e.rec.amt + rec.amt; e.n = e.n + 1
+      if rec.crit then e.rec.crit = true end
+      if rec.overkill and rec.overkill > 0 then e.rec.overkill = rec.overkill end
+    else
+      mergeBuf[key] = { rec=rec, plate=plate, t=GetTime(), n=1 }
+    end
+    return
+  end
   local isTarget = rec.self or (rec.name == UnitName("target") and plate:GetAlpha() > 0.995)
   local size, alpha = DB.fontSize, DB.alpha
   if not isTarget then size = DB.offTargetSize; alpha = DB.offTargetAlpha end
@@ -537,11 +709,12 @@ local function ShowRec(plate, rec)
   elseif kind == "pet" then col = COL.pet
   elseif kind == "taken" then col = COL.taken end
 
-  local anim = "fountain"
-  if rec.crit or kind == "miss" then anim = "verticalUp" end
+  local anim = PLATE_ANIM[DB.styleHit or "fountain"] or "fountain"
+  if rec.crit or kind == "miss" then anim = PLATE_ANIM[DB.styleCrit or "up"] or "verticalUp" end
   local txt
   if kind == "miss" then txt = rec.missType or "Miss" else txt = Format(amount or 0) end
   if rec.self and kind == "heal" then txt = "+"..txt end
+  if DB.showTags and kind ~= "miss" then txt = txt..TagText(rec) end
   local icon
   if rec.self and rec.spell and string.lower(rec.spell) == "attack" then
     icon = MELEE_FALLBACK          -- an enemy's melee swing on me: plain crossed axes, not MY weapon
@@ -554,11 +727,24 @@ local function ShowRec(plate, rec)
     else ScrollAdd("in", txt, size, alpha, col, icon) end
     return
   end
+  -- crowded screen: numbers over plates that are not your target (and not crits) are dropped first
+  if not isTarget and not rec.crit and table.getn(active) >= (DB.maxNumbers or 40) * 0.7 then return end
   Spawn(plate, txt, size, alpha, col, anim, icon, 1.0, 6)
 
   -- Overkill: only on a killing blow (combat log overkill field > 0)
   if DB.showOverkill and rec.overkill and rec.overkill > 0 and kind ~= "heal" and kind ~= "miss" and kind ~= "taken" then
     Spawn(plate, "Overkill "..Format(rec.overkill), size*0.7, alpha, COL.overkill, "static", nil, 1.5, 4)
+  end
+end
+
+function NS.FlushMerges(now, force)
+  for k, e in pairs(mergeBuf) do
+    if force or now - e.t >= (DB.mergeWindow or 0.3) then
+      mergeBuf[k] = nil
+      e.rec.noMerge = true
+      e.rec.merged = e.n
+      ShowRec(e.plate, e.rec)
+    end
   end
 end
 
@@ -614,9 +800,12 @@ end
 local enterTime = 0
 local lastAura = {}
 local curSpellId = nil
+local bandageT = 0          -- when "Recently Bandaged" last landed on me (so bandage ticks get a bandage icon)
 local function AuraEvent(gain, name, id, auraType)
-  if not DB.showAuras or not name or name == "" then return end
+  if not name or name == "" then return end
   local now = GetTime()
+  if gain and name == "Recently Bandaged" then bandageT = now end
+  if not DB.showAuras then return end
   if now - enterTime < 5 then return end            -- ignore the burst of buffs when loading in
   local key = (gain and "+" or "-")..name
   if lastAura[key] and now - lastAura[key] < 2 then return end
@@ -626,11 +815,13 @@ local function AuraEvent(gain, name, id, auraType)
     if auraType == "DEBUFF" then col = COL.debuff else col = COL.buff end
   end
   local txt = (gain and "+ " or "- ")..name
-  if DB.personalScroll then
-    ScrollAdd("note", txt, DB.noteSize, DB.alpha, col, IconFor(name, nil, id))
-  else
-    Spawn(auraAnchor, txt, DB.noteSize, DB.alpha, col, "verticalUp", IconFor(name, nil, id), 1.5, 6)
+  -- PROC ALERT: buffs in your proc list (/nsct proc) go to their own alert column, big, with an optional sound
+  if gain and DB.procs and DB.procs[string.lower(name)] then
+    NS.ProcLine("! "..name.." !", math.floor(DB.noteSize * (DB.procScale or 1.5)), COL.proc, IconFor(name, nil, id))
+    NS.Sound(DB.soundProc)
+    return
   end
+  NS.NoteLine(txt, DB.noteSize, col, IconFor(name, nil, id))
 end
 local function PowerEvent(amount, ptype, spell, id)
   if not DB.showMana or not amount or amount <= 0 then return end
@@ -655,6 +846,10 @@ local function Dispatch(rec)
   rec.t = GetTime()
   if rec.spellId == nil then rec.spellId = curSpellId end
   if rec.crit == 0 or rec.crit == "0" then rec.crit = nil end   -- a crit flag of 0 means "not a crit" (0 is true in Lua)
+  -- your own filters: hidden spells (/nsct hide X) and the minimum hit size (/nsct minhit N)
+  if rec.spell and DB.hiddenSpells and DB.hiddenSpells[string.lower(rec.spell)] then return end
+  if rec.amt and (DB.minDamage or 0) > 0 and rec.amt < DB.minDamage
+     and (rec.kind == "hit" or rec.kind == "dot" or rec.kind == "totem" or rec.kind == "pet" or rec.kind == "reflect") and not rec.crit then return end
   -- dedupe (same name+amount, or same miss, seen from the other source within 0.3s)
   local dkey = nil
   if rec.amt and rec.name then
@@ -714,7 +909,9 @@ local function ReconcileHeals(now)
       local frac = 0.01
       if UnitAffectingCombat("player") then frac = 0.002 end
       if DB.showHeals and resid >= math.max(3, g.max * frac) then
-        Dispatch({ src="hp", name=UnitName("player"), self=true, amt=resid, kind="heal" })
+        local sp = nil
+        if now - bandageT < 12 then sp = "First Aid" end      -- "Recently Bandaged" is on me: show the bandage icon
+        Dispatch({ src="hp", name=UnitName("player"), self=true, amt=resid, kind="heal", spell=sp })
       end
       table.remove(pendGain, gi)
     else
@@ -748,6 +945,7 @@ updater:SetScript("OnUpdate", Safe("update", function()
     ScanPlates()
     local now = GetTime()
     ReconcileHeals(now)
+    NS.tick(now)
     local pi = 1
     while pi <= table.getn(pending) do      -- oldest hit first, so near-simultaneous twins keep their order
       local rec = pending[pi]
@@ -773,7 +971,12 @@ updater:SetScript("OnUpdate", Safe("update", function()
       local p = a.t / a.dur
       local x, y = 0, 0
       if a.anim == "verticalUp" then y = p * DB.riseDist
+      elseif a.anim == "verticalDown" then y = -p * DB.riseDist
       elseif a.anim == "scroll" then y = a.t * SCROLL_SPEED
+      elseif a.anim == "scrolldown" then y = -a.t * SCROLL_SPEED
+      elseif a.anim == "arc" then
+        x = p * a.arcX
+        y = 4 * (a.arcTop + 40) * p * (1 - p)
       elseif a.anim == "fountain" then
         x = p * a.arcX
         local aa = 4*a.arcTop - 2*a.arcBot
@@ -783,7 +986,7 @@ updater:SetScript("OnUpdate", Safe("update", function()
       a.it.fs:ClearAllPoints()
       a.it.fs:SetPoint("BOTTOM", a.plate, "TOP", x, a.startY + y)
       local fade
-      if a.anim == "scroll" then
+      if a.anim == "scroll" or a.anim == "scrolldown" then
         if p < 0.7 then fade = 1 else fade = (1-p)/0.3 end
       elseif a.anim == "static" then
         if p < 0.6 then fade = 1 else fade = (1-p)/0.4 end
@@ -807,23 +1010,23 @@ end))
 --  Remove the addon any time after a normal logout and the default text is already back.)
 local BLIZZ_CVARS = { "CombatDamage", "CombatHealing" }   -- the only two CVars 1.12 has for this
 local function TurnOffBlizzard()
-  if not DB.orig then DB.orig = {} end
+  if not ROOT.orig then ROOT.orig = {} end
   for _, n in ipairs(BLIZZ_CVARS) do
     local ok, cur = pcall(GetCVar, n)
     if ok and cur ~= nil then
-      if DB.orig[n] == nil then DB.orig[n] = cur       -- first run: remember what you had
-      elseif cur == "1" then DB.orig[n] = "1" end      -- you turned it on yourself since
+      if ROOT.orig[n] == nil then ROOT.orig[n] = cur       -- first run: remember what you had
+      elseif cur == "1" then ROOT.orig[n] = "1" end      -- you turned it on yourself since
       pcall(SetCVar, n, "0")
     end
   end
-  DB.hidden = true
+  ROOT.hidden = true
 end
 local function RestoreBlizzard()
-  if not DB.orig then return end
+  if not ROOT.orig then return end
   for _, n in ipairs(BLIZZ_CVARS) do
-    pcall(SetCVar, n, DB.orig[n] or "1")
+    pcall(SetCVar, n, ROOT.orig[n] or "1")
   end
-  DB.hidden = false
+  ROOT.hidden = false
 end
 
 local f = CreateFrame("Frame")
@@ -839,15 +1042,13 @@ f:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 f:SetScript("OnEvent", Safe("combat log", function()
   if event == "VARIABLES_LOADED" then
     if NameplateSCTOctoDB == nil then NameplateSCTOctoDB = {} end
-    DB = NameplateSCTOctoDB
-    for k,v in pairs(defaults) do if DB[k] == nil then DB[k] = v end end
-    if (DB.ver or 0) < 2 then DB.showHeals = true; DB.ver = 2 end  -- v2: self-heals ON by default
-    if NSCT_UpdateMinimapPos then NSCT_UpdateMinimapPos() end
-    PlaceAreas()
+    ROOT = NameplateSCTOctoDB
+    NS.InitProfiles()
     return
   end
   if event == "PLAYER_LOGIN" then
     InstallErrorHandler()  -- other addons may have replaced the handler since load; re-hook
+    NS.OnLogin()           -- picks this character's profile
     if DB.hideBlizzard then TurnOffBlizzard() end
     Msg("loaded. /nsct for commands. Left-click the Cleave minimap icon for the menu.")
     return
@@ -857,17 +1058,18 @@ f:SetScript("OnEvent", Safe("combat log", function()
   if event == "ACTIONBAR_SLOT_CHANGED" or event == "ACTIONBAR_PAGE_CHANGED" then actionDirty = true; return end
   if event == "BAG_UPDATE" then bagDirty = true; return end
   if event == "PLAYER_LOGOUT" then
-    if DB.hidden then RestoreBlizzard() end
+    if ROOT.hidden then RestoreBlizzard() end
     return
   end
   if event ~= "COMBAT_LOG_EVENT_UNFILTERED" then return end
 
   local sub, srcGUID, src, destGUID, dst = arg2, arg3, arg4, arg6, arg7
   if not sub then return end
+  STAT.cl = STAT.cl + 1
   lastDestGUID = destGUID
   local me = UnitName("player")
   curSpellId = nil
-  if string.find(sub, "^SPELL") or string.find(sub, "^RANGE") then curSpellId = arg9 end
+  if string.find(sub, "^SPELL") or string.find(sub, "^RANGE") or sub == "DAMAGE_SHIELD" then curSpellId = arg9 end
 
   -- auras gained/faded on me, mana gained
   if sub == "SPELL_AURA_APPLIED" or sub == "SPELL_AURA_REMOVED" then
@@ -876,6 +1078,15 @@ f:SetScript("OnEvent", Safe("combat log", function()
   end
   if sub == "SPELL_ENERGIZE" or sub == "SPELL_PERIODIC_ENERGIZE" then
     if dst == me then PowerEvent(arg12, arg13, arg10, arg9) end
+    return
+  end
+
+  -- FALL / DROWNING / LAVA damage on me (Personal): ENVIRONMENTAL_DAMAGE, arg9 = type ("Falling"), arg10 = amount
+  if sub == "ENVIRONMENTAL_DAMAGE" then
+    if dst == me and DB.personal then
+      local eamt = tonumber(arg10)
+      if eamt and eamt > 0 then Dispatch({ src="cl", name=me, self=true, amt=eamt, kind="taken", spell=tostring(arg9 or "Falling") }) end
+    end
     return
   end
 
@@ -904,10 +1115,17 @@ f:SetScript("OnEvent", Safe("combat log", function()
 
   -- DAMAGE TAKEN (Personal)
   if dst == me and not mine and not isTotem and not isPet then
-    if DB.personal and (sub == "SWING_DAMAGE" or sub == "SPELL_DAMAGE" or sub == "RANGE_DAMAGE" or sub == "SPELL_PERIODIC_DAMAGE") then
+    if DB.personal and (sub == "SWING_DAMAGE" or sub == "SPELL_DAMAGE" or sub == "RANGE_DAMAGE" or sub == "SPELL_PERIODIC_DAMAGE" or sub == "DAMAGE_SHIELD") then
       local amt, crit
-      if sub == "SWING_DAMAGE" then amt, crit = arg9, arg15 else amt, crit = arg12, arg18 end
-      if amt and amt > 0 then Dispatch({ src="cl", name=me, self=true, amt=amt, crit=crit, kind="taken", spell=arg10, srcName=src }) end
+      local rec
+      if sub == "SWING_DAMAGE" then
+        amt, crit = arg9, arg15
+        rec = NS.Extras({ src="cl", name=me, self=true, amt=amt, crit=crit, kind="taken", spell=arg10, srcName=src }, arg12, arg13, arg14, arg16, arg17)
+      else
+        amt, crit = arg12, arg18
+        rec = NS.Extras({ src="cl", name=me, self=true, amt=amt, crit=crit, kind="taken", spell=arg10, srcName=src }, arg15, arg16, arg17, arg19, arg20)
+      end
+      if amt and amt > 0 then Dispatch(rec) end
     elseif DB.personal and DB.showMisses and (sub == "SWING_MISSED" or sub == "SPELL_MISSED" or sub == "RANGE_MISSED") then
       -- INCOMING miss / parry / dodge / block ... shown in your personal area
       local mt, sp
@@ -928,18 +1146,31 @@ f:SetScript("OnEvent", Safe("combat log", function()
   if kind == "hit" and (sub == "SPELL_DAMAGE" or sub == "RANGE_DAMAGE" or sub == "SPELL_PERIODIC_DAMAGE") and IsTotemSpell(arg10) then
     kind = "totem"; isTotem = true
   end
+  if kind == "totem" and not DB.showTotem then return end
 
   if sub == "SWING_DAMAGE" then
     local amt, over, crit = arg9, arg10, arg15
-    if amt and amt > 0 then Dispatch({ src="cl", name=dst, guid=gid, amt=amt, crit=crit, kind=kind, spell="Attack", srcName=src, overkill=over, totem=isTotem }) end
+    if amt and amt > 0 then
+      Dispatch(NS.Extras({ src="cl", name=dst, guid=gid, amt=amt, crit=crit, kind=kind, spell="Attack", srcName=src, overkill=over, totem=isTotem }, arg12, arg13, arg14, arg16, arg17))
+    end
   elseif sub == "SPELL_DAMAGE" or sub == "RANGE_DAMAGE" then
     local amt, over, crit = arg12, arg13, arg18
-    if amt and amt > 0 then Dispatch({ src="cl", name=dst, guid=gid, amt=amt, crit=crit, kind=kind, spell=arg10, srcName=src, overkill=over, totem=isTotem }) end
+    if amt and amt > 0 then
+      Dispatch(NS.Extras({ src="cl", name=dst, guid=gid, amt=amt, crit=crit, kind=kind, spell=arg10, srcName=src, overkill=over, totem=isTotem }, arg15, arg16, arg17, arg19, arg20))
+    end
+  elseif sub == "DAMAGE_SHIELD" then
+    -- Thorns, Lightning Shield, Retribution Aura ...: damage the ENEMY takes for hitting me (source = me, target = the attacker)
+    local amt, over, crit = arg12, arg13, arg18
+    if amt and amt > 0 then
+      Dispatch(NS.Extras({ src="cl", name=dst, guid=gid, amt=amt, crit=crit, kind="reflect", spell=arg10, srcName=src, overkill=over }, arg15, arg16, arg17, arg19, arg20))
+    end
   elseif sub == "SPELL_PERIODIC_DAMAGE" then
     if DB.showDots then
       local amt, over, crit = arg12, arg13, arg18
       if kind == "hit" then kind = "dot" end
-      if amt and amt > 0 then Dispatch({ src="cl", name=dst, guid=gid, amt=amt, crit=crit, kind=kind, spell=arg10, srcName=src, overkill=over, totem=isTotem }) end
+      if amt and amt > 0 then
+        Dispatch(NS.Extras({ src="cl", name=dst, guid=gid, amt=amt, crit=crit, kind=kind, spell=arg10, srcName=src, overkill=over, totem=isTotem }, arg15, arg16, arg17, arg19, arg20))
+      end
     end
   elseif sub == "SWING_MISSED" then
     -- OUTGOING miss / parry / dodge / block / resist / immune ... over the enemy plate
@@ -979,11 +1210,21 @@ chatFrame:RegisterEvent("CHAT_MSG_COMBAT_HOSTILEPLAYER_MISSES")
 chatFrame:SetScript("OnEvent", Safe("chat parsing", function()
   local msg = arg1 or ""
   Dbg("chat ["..tostring(event).."] "..msg)
+  STAT.chat = STAT.chat + 1
+  NS.LogLine(event, msg)
   local me = UnitName("player")
   local crit = string.find(msg, "crit", 1, true) ~= nil
   local s, e, c1, c2, c3
   curSpellId = nil
 
+  -- heal lines built from the game's own text templates (works in any client language when the template exists)
+  do
+    local lsp, lam, lcr = NS.LocalHeal(msg)
+    if lam then
+      if DB.showHeals and lam > 0 then Dispatch({ src="chat", name=me, self=true, amt=lam, crit=lcr, kind="heal", spell=lsp }) end
+      return
+    end
+  end
   -- mana gained ("You gain 20 Mana from Mana Spring Totem.")
   s,e,c1,c2,c3 = string.find(msg, "^You gain (%d+) (%a+) from (.-)%.?$")
   if c1 then
@@ -1033,6 +1274,30 @@ chatFrame:SetScript("OnEvent", Safe("chat parsing", function()
     AuraEvent(true, c1, nil, "DEBUFF")
     return
   end
+  -- FALL damage and friends (Personal): "You fall and lose 55 health."
+  do
+    local fa = nil
+    s,e,fa = string.find(msg, "^You fall and lose (%d+) health")
+    if not fa then s,e,fa = string.find(msg, "^You are drowning and lose (%d+) health") end
+    if not fa then s,e,fa = string.find(msg, "^You lose (%d+) health for swimming in") end
+    if fa then
+      if DB.personal and tonumber(fa) and tonumber(fa) > 0 then
+        Dispatch({ src="chat", name=me, self=true, amt=tonumber(fa), kind="taken", spell="Falling" })
+      end
+      return
+    end
+  end
+  -- Thorns / damage shields hitting the enemy: "You reflect 6 Nature damage to Defias Bandit."
+  do
+    local ra, rt = nil, nil
+    s,e,ra,rt = string.find(msg, "^You reflect (%d+) %a+ damage to (.-)%.?$")
+    if rt then
+      if tonumber(ra) and tonumber(ra) > 0 then
+        Dispatch({ src="chat", name=rt, amt=tonumber(ra), kind="reflect", spell=NS.ShieldName() })
+      end
+      return
+    end
+  end
   -- damage taken (Personal): "X hits you for 12.", "X's Fireball crits you for 90 Fire damage.", "You suffer 8 Nature damage from X's Y."
   local inAmt, inSpell, inCrit = nil, nil, false
   s,e,c1,c2,c3 = string.find(msg, "^(.-)'s (.-) hits you for (%d+)")
@@ -1041,6 +1306,7 @@ chatFrame:SetScript("OnEvent", Safe("chat parsing", function()
   if not inAmt then s,e,c1,c2 = string.find(msg, "^(.-) hits you for (%d+)"); if c2 then inAmt = c2; inSpell = "Attack" end end
   if not inAmt then s,e,c1,c2 = string.find(msg, "^(.-) crits you for (%d+)"); if c2 then inAmt = c2; inSpell = "Attack"; inCrit = true end end
   if not inAmt then s,e,c1,c2,c3 = string.find(msg, "^You suffer (%d+) .- damage from (.-)'s (.-)%.?$"); if c1 then inAmt = c1; inSpell = c3 end end
+  if not inAmt then s,e,c1,c2 = string.find(msg, "^(.-) reflects (%d+) %a+ damage to you"); if c2 then inAmt = c2; inSpell = "Reflect" end end
   if inAmt then
     if DB.personal and not string.find(msg, "Totem", 1, true) and tonumber(inAmt) and tonumber(inAmt) > 0 then
       Dispatch({ src="chat", name=me, self=true, amt=tonumber(inAmt), crit=inCrit, kind="taken", spell=inSpell })
@@ -1129,6 +1395,545 @@ chatFrame:SetScript("OnEvent", Safe("chat parsing", function()
 end))
 
 ------------------------------------------------------------
+-- EXTRAS (v3.0)
+-- profiles + presets, draggable columns, proc / cooldown alerts, version check, settings window,
+-- heal-line parsing from the game's own text templates, absorb / resist tags
+------------------------------------------------------------
+local function Num(v) v = tonumber(v); if v and v > 0 then return v end return nil end
+local function Fl(v) if v == nil or v == false or v == 0 or v == "0" then return nil end return true end
+-- absorbed / resisted / blocked amounts and glancing / crushing flags from the combat log
+function NS.Extras(rec, res, blk, ab, gl, cr)
+  rec.resist = Num(res); rec.block = Num(blk); rec.absorb = Num(ab); rec.glance = Fl(gl); rec.crush = Fl(cr)
+  return rec
+end
+
+-- last chat lines that mention heals / bandages (shown by /nsct lines, so the exact server wording can be pasted into a bug report)
+function NS.LogLine(ev, msg)
+  local l = string.lower(msg)
+  if string.find(l, "heal", 1, true) or string.find(l, "bandage", 1, true) or string.find(l, "first aid", 1, true) or string.find(l, "health", 1, true) then
+    if table.getn(lineLog) >= 12 then table.remove(lineLog, 1) end
+    table.insert(lineLog, { ev=ev, msg=msg })
+  end
+end
+
+-- Heal lines from the game's own text templates ("Your %s heals you for %d." in English, the translated
+-- version in other clients). Only used when the template exists; the English patterns below still run after it.
+local LOCAL_HEAL = {}
+do
+  local names = { "HEALEDSELFSELF", "HEALEDCRITSELFSELF", "HEALEDOTHERSELF", "HEALEDCRITOTHERSELF",
+                  "PERIODICAURAHEALSELFSELF", "PERIODICAURAHEALOTHERSELF" }
+  for i=1, table.getn(names) do
+    local g = getglobal(names[i])
+    if type(g) == "string" and not string.find(g, "$", 1, true) then
+      local types = {}
+      local pos = 1
+      while true do
+        local a, b, t = string.find(g, "%%([sd])", pos)
+        if not a then break end
+        table.insert(types, t); pos = b + 1
+      end
+      local pat = string.gsub(g, "([%^%$%(%)%.%[%]%*%+%-%?%%])", "%%%1")
+      pat = string.gsub(pat, "%%%%s", "(.-)")
+      pat = string.gsub(pat, "%%%%d", "(%%d+)")
+      table.insert(LOCAL_HEAL, { pat="^"..pat, types=types, crit=(string.find(names[i], "CRIT", 1, true) ~= nil) })
+    end
+  end
+end
+function NS.LocalHeal(msg)
+  for i=1, table.getn(LOCAL_HEAL) do
+    local e = LOCAL_HEAL[i]
+    local caps = { string.find(msg, e.pat) }
+    if caps[1] then
+      local amt, sp = nil, nil
+      for j=1, table.getn(e.types) do
+        local v = caps[2+j]
+        if e.types[j] == "d" then amt = tonumber(v) else sp = v end
+      end
+      if amt then return sp, amt, e.crit end
+    end
+  end
+  return nil
+end
+
+-- ALERT column (procs, cooldown ready, low health / mana); falls back to a floating number if scroll columns are off
+function NS.ProcLine(txt, size, col, icon)
+  if DB.personalScroll then ScrollAdd("proc", txt, size, DB.alpha, col, icon)
+  else Spawn(auraAnchor, txt, size, DB.alpha, col, "verticalUp", icon, 1.5, 6) end
+end
+function NS.Sound(name)
+  if name and name ~= "off" and PlaySound then pcall(PlaySound, name) end
+end
+-- which shield is probably hitting enemies for me (only needed for the chat-line fallback)
+function NS.ShieldName()
+  local _, cls = UnitClass("player")
+  if cls == "SHAMAN" then return "Lightning Shield" elseif cls == "PALADIN" then return "Retribution Aura" end
+  return "Thorns"
+end
+
+-- lines in the aura column (auras, gained health, mana); falls back to a floating number if scroll columns are off
+function NS.NoteLine(txt, size, col, icon, alpha)
+  if DB.personalScroll then ScrollAdd("note", txt, size, alpha or DB.alpha, col, icon)
+  else Spawn(auraAnchor, txt, size, alpha or DB.alpha, col, "verticalUp", icon, 1.5, 6) end
+end
+
+------------------------------------------------------------
+-- PROFILES + PRESETS
+-- ROOT.profiles[name] = a full set of settings; ROOT.chars["Name-Realm"] = the profile that character uses.
+-- Old (v2.x) flat settings are moved into the "Default" profile the first time v3 loads.
+------------------------------------------------------------
+function NS.InitProfiles()
+  if not ROOT.profiles then
+    local prof = {}
+    for k,v in pairs(defaults) do
+      if ROOT[k] ~= nil then prof[k] = ROOT[k]; ROOT[k] = nil end
+    end
+    if ROOT.areaX ~= nil then prof.areaX = ROOT.areaX; ROOT.areaX = nil end
+    if ROOT.areaY ~= nil then prof.areaY = ROOT.areaY; ROOT.areaY = nil end
+    if (ROOT.ver or 0) < 2 then prof.showHeals = true end
+    ROOT.profiles = { Default = prof }
+  end
+  if not ROOT.profiles.Default then ROOT.profiles.Default = {} end
+  if not ROOT.chars then ROOT.chars = {} end
+  if not ROOT.icons then ROOT.icons = {} end
+  if ROOT.minimapAngle == nil then ROOT.minimapAngle = 45 end
+  ROOT.ver = 3
+  NS.UseProfile("Default")            -- until the character is known (PLAYER_LOGIN)
+  if NSCT_UpdateMinimapPos then NSCT_UpdateMinimapPos() end
+end
+
+function NS.UseProfile(name)
+  local p = ROOT.profiles and ROOT.profiles[name]
+  if not p then return false end
+  for k,v in pairs(defaults) do if p[k] == nil then p[k] = Copy(v) end end
+  DB = p
+  NS.cur = name
+  if NS.key and ROOT.chars then ROOT.chars[NS.key] = name end
+  NS.ApplyPalette()
+  PlaceAreas()
+  if NS.RefreshUI then NS.RefreshUI() end
+  return true
+end
+
+function NS.OnLogin()
+  local realm = "?"
+  if GetRealmName then realm = GetRealmName() or "?" end
+  NS.key = tostring(UnitName("player")).."-"..realm
+  local pick = ROOT.chars[NS.key]
+  if not pick or not ROOT.profiles[pick] then pick = "Default" end
+  NS.UseProfile(pick)
+  NS.verAt = GetTime() + 8
+end
+
+function NS.ProfileNames()
+  local list = {}
+  for n in pairs(ROOT.profiles or {}) do table.insert(list, n) end
+  table.sort(list)
+  return list
+end
+function NS.FindProfile(name)
+  if not name or name == "" then return nil end
+  local l = string.lower(name)
+  for n in pairs(ROOT.profiles or {}) do if string.lower(n) == l then return n end end
+  return nil
+end
+
+local PRESETS = {
+  default = {},
+  dps     = { showOverkill=true, fontSize=22, personal=false },
+  tank    = { personal=true, showMisses=true, showAuras=true, inSize=24, fontSize=18 },
+  healer  = { personal=true, showHeals=true, showAuras=true, showMana=true, noteSize=20, inSize=18, fontSize=16, showTags=false },
+  minimal = { showOverkill=false, showAuras=false, showMana=false, showTags=false, showDots=false, personal=false,
+              showMisses=false, fontSize=18, offTargetSize=13, mergeHits=true, maxNumbers=25 },
+}
+local PRESET_ORDER = { "default", "dps", "tank", "healer", "minimal" }
+-- things a preset never touches: your colours, hidden spells, alert lists, column place, Blizzard text choice
+local KEEP = { palette=true, hiddenSpells=true, cdWatch=true, procs=true, area=true, hideBlizzard=true, versionCheck=true, debug=true,
+  styleHit=true, styleCrit=true, styleIn=true, styleNote=true, styleProc=true,
+  alertHP=true, alertMana=true, lowHealthPct=true, lowManaPct=true, alertRepeat=true,
+  soundHP=true, soundMana=true, soundProc=true }
+function NS.ApplyPreset(name)
+  local p = PRESETS[name]
+  if not p then return false end
+  for k,v in pairs(defaults) do if not KEEP[k] then DB[k] = Copy(v) end end
+  for k,v in pairs(p) do DB[k] = v end
+  if NS.RefreshUI then NS.RefreshUI() end
+  return true
+end
+
+------------------------------------------------------------
+-- DRAGGABLE COLUMNS (/nsct unlock): drag the two blue boxes, positions are saved in the profile
+------------------------------------------------------------
+local inMove, noteMove, procMove = nil, nil, nil
+local function MakeHandle(label, kx, ky, isProc)
+  local h = CreateFrame("Frame", nil, UIParent)
+  h:SetWidth(170); h:SetHeight(34); h:SetFrameStrata("DIALOG")
+  h:SetBackdrop({bgFile="Interface\\Tooltips\\UI-Tooltip-Background", edgeFile="Interface\\Tooltips\\UI-Tooltip-Border", tile=true, tileSize=16, edgeSize=12, insets={left=3,right=3,top=3,bottom=3}})
+  h:SetBackdropColor(0, 0.3, 0.6, 0.85)
+  local fs = h:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  fs:SetPoint("CENTER", h, "CENTER", 0, 0); fs:SetText(label)
+  h:EnableMouse(true); h:SetMovable(true); h:RegisterForDrag("LeftButton")
+  h:SetScript("OnDragStart", function() h:StartMoving() end)
+  h:SetScript("OnDragStop", function()
+    h:StopMovingOrSizing()
+    local fx, fy = h:GetCenter()
+    local ux, uy = UIParent:GetCenter()
+    if fx and ux and isProc then
+      DB[kx] = math.floor(fx - ux + 0.5); DB[ky] = math.floor(fy - uy + 0.5)   -- the alert column has its own place
+    elseif fx and ux then
+      if DB.area ~= "custom" and NS.pos then      -- first drag: remember where both columns are, then move this one
+        DB.inX, DB.inY, DB.noteX, DB.noteY = NS.pos[1], NS.pos[2], NS.pos[3], NS.pos[4]
+      end
+      DB[kx] = math.floor(fx - ux + 0.5); DB[ky] = math.floor(fy - uy + 0.5)
+      DB.area = "custom"
+    end
+    PlaceAreas()
+  end)
+  h:Hide()
+  return h
+end
+function NS.PlaceHandles(ix, iy, nx, ny, px, py)
+  if inMove then inMove:ClearAllPoints(); inMove:SetPoint("CENTER", UIParent, "CENTER", ix, iy) end
+  if noteMove then noteMove:ClearAllPoints(); noteMove:SetPoint("CENTER", UIParent, "CENTER", nx, ny) end
+  if procMove then procMove:ClearAllPoints(); procMove:SetPoint("CENTER", UIParent, "CENTER", px or 0, py or 120) end
+end
+function NS.ResetPositions()
+  DB.area = "left"
+  DB.inX = nil; DB.inY = nil; DB.noteX = nil; DB.noteY = nil; DB.areaX = nil; DB.areaY = nil
+  DB.procX = nil; DB.procY = nil
+  PlaceAreas()
+end
+NS.unlocked = false
+function NS.SetUnlocked(on)
+  if not inMove then
+    inMove = MakeHandle("Incoming damage  (drag me)", "inX", "inY")
+    noteMove = MakeHandle("Auras / heals  (drag me)", "noteX", "noteY")
+    procMove = MakeHandle("Procs / alerts  (drag me)", "procX", "procY", true)
+  end
+  NS.unlocked = on and true or false
+  if NS.unlocked then
+    PlaceAreas(); inMove:Show(); noteMove:Show(); procMove:Show()
+    Msg("columns UNLOCKED - drag the three blue boxes, then /nsct lock (numbers start at the box)")
+  else
+    inMove:Hide(); noteMove:Hide(); procMove:Hide()
+    Msg("columns locked")
+  end
+  if NS.RefreshUI then NS.RefreshUI() end
+end
+
+------------------------------------------------------------
+-- COOLDOWN ALERTS (/nsct cd add <spell>) and VERSION CHECK
+------------------------------------------------------------
+local cdState, cdT = {}, 0
+function NS.CheckCooldowns(now)
+  if now - cdT < 0.5 then return end
+  cdT = now
+  if not (DB.cdWatch and GetSpellCooldown) then return end
+  for l, disp in pairs(DB.cdWatch) do
+    local idx = bookIdx[l]
+    if idx then
+      local ok, start, dur = pcall(GetSpellCooldown, idx, "spell")
+      if ok and start then
+        if start > 0 and dur and dur > 1.6 then
+          cdState[l] = true                       -- on cooldown (the 1.5 s global cooldown does not count)
+        elseif cdState[l] then
+          cdState[l] = nil                        -- it was on cooldown and is ready again
+          NS.ProcLine(disp.." READY", math.floor(DB.noteSize * (DB.procScale or 1.5)), COL.proc, LookupName(disp))
+          NS.Sound(DB.soundProc)
+        end
+      end
+    end
+  end
+end
+
+local lastSend = 0
+function NS.SendVersion()
+  if not (SendAddonMessage and DB.versionCheck) then return end
+  local now = GetTime()
+  if now - lastSend < 30 then return end
+  lastSend = now
+  if GetNumRaidMembers and GetNumRaidMembers() > 0 then pcall(SendAddonMessage, "NSCTOCTO", VERSION, "RAID")
+  elseif GetNumPartyMembers and GetNumPartyMembers() > 0 then pcall(SendAddonMessage, "NSCTOCTO", VERSION, "PARTY") end
+  if IsInGuild and IsInGuild() then pcall(SendAddonMessage, "NSCTOCTO", VERSION, "GUILD") end
+end
+local verFrame = CreateFrame("Frame")
+verFrame:RegisterEvent("CHAT_MSG_ADDON")
+verFrame:RegisterEvent("PARTY_MEMBERS_CHANGED")
+verFrame:RegisterEvent("RAID_ROSTER_UPDATE")
+verFrame:SetScript("OnEvent", Safe("version check", function()
+  if event == "CHAT_MSG_ADDON" then
+    if arg1 == "NSCTOCTO" and arg2 then
+      local v, mine = tonumber(arg2), tonumber(VERSION)
+      if v and mine and v > mine and DB.versionCheck and ROOT.warned ~= arg2 then
+        ROOT.warned = arg2; ROOT.newest = arg2
+        Msg("a newer version ("..arg2..") is out - you have "..VERSION..". Check the GitHub page.")
+      end
+    end
+  else
+    NS.verAt = GetTime() + 4
+  end
+end))
+
+-- LOW HEALTH / LOW MANA: one warning when you drop under the limit, repeated while you are still low and fighting
+local lowHP, lowMP, hpWarnT, mpWarnT, lowT = false, false, 0, 0, 0
+function NS.CheckLow(now)
+  if now - lowT < 0.25 then return end
+  lowT = now
+  if now - enterTime < 8 then return end
+  if UnitIsDeadOrGhost("player") then lowHP = false; lowMP = false; return end
+  local combat = UnitAffectingCombat("player")
+  local size = math.floor(DB.noteSize * (DB.procScale or 1.5))
+  local rep = DB.alertRepeat or 10
+  local hmax = UnitHealthMax("player")
+  if DB.alertHP and hmax and hmax > 0 then
+    local pct = UnitHealth("player") / hmax * 100
+    local lim = DB.lowHealthPct or 35
+    if pct <= lim then
+      if (not lowHP) or (combat and now - hpWarnT >= rep) then
+        lowHP = true; hpWarnT = now
+        NS.ProcLine("LOW HEALTH "..math.floor(pct).."%", size, COL.lowhp)
+        NS.Sound(DB.soundHP)
+      end
+    elseif pct > lim + 5 then lowHP = false end
+  end
+  if DB.alertMana and UnitPowerType and UnitPowerType("player") == 0 then
+    local mmax = UnitManaMax("player")
+    if mmax and mmax > 0 then
+      local pct = UnitMana("player") / mmax * 100
+      local lim = DB.lowManaPct or 20
+      if pct <= lim then
+        if (not lowMP) or (combat and now - mpWarnT >= rep) then
+          lowMP = true; mpWarnT = now
+          NS.ProcLine("LOW MANA "..math.floor(pct).."%", size, COL.mana)
+          NS.Sound(DB.soundMana)
+        end
+      elseif pct > lim + 5 then lowMP = false end
+    end
+  end
+end
+function NS.TestAlerts()
+  local size = math.floor(DB.noteSize * (DB.procScale or 1.5))
+  NS.ProcLine("LOW HEALTH 30%", size, COL.lowhp); NS.Sound(DB.soundHP)
+  NS.ProcLine("LOW MANA 18%", size, COL.mana); NS.Sound(DB.soundMana)
+  NS.ProcLine("! Clearcasting !", size, COL.proc); NS.Sound(DB.soundProc)
+end
+
+function NS.tick(now)
+  NS.FlushMerges(now)
+  NS.CheckCooldowns(now)
+  NS.CheckLow(now)
+  if NS.verAt and now >= NS.verAt then NS.verAt = nil; NS.SendVersion() end
+end
+
+------------------------------------------------------------
+-- SETTINGS WINDOW (/nsct config): three tabs - Sizes, Show, More
+------------------------------------------------------------
+local setWin = nil
+local setReg = { sliders={}, checks={}, cycles={}, refreshing=false }
+local BACKDROP = {bgFile="Interface\\Tooltips\\UI-Tooltip-Background", edgeFile="Interface\\Tooltips\\UI-Tooltip-Border", tile=true, tileSize=16, edgeSize=16, insets={left=4,right=4,top=4,bottom=4}}
+
+local function Mod(a, b) return a - math.floor(a/b) * b end
+local function NewSlider(page, idx, key, label, lo, hi, step, y0)
+  local nm = "NSCTSlider_"..key
+  local sl = CreateFrame("Slider", nm, page, "OptionsSliderTemplate")
+  sl:SetWidth(250); sl:SetHeight(16)
+  sl:SetPoint("TOPLEFT", page, "TOPLEFT", 20, -(y0 or 34) - (idx-1)*46)
+  sl:SetMinMaxValues(lo, hi); sl:SetValueStep(step)
+  local txt = getglobal(nm.."Text")
+  getglobal(nm.."Low"):SetText(tostring(lo)); getglobal(nm.."High"):SetText(tostring(hi))
+  sl:SetScript("OnValueChanged", function()
+    local v = arg1
+    if not v then return end
+    v = math.floor(v/step + 0.5) * step
+    v = tonumber(string.format("%.2f", v))
+    if step >= 1 then v = math.floor(v + 0.5) end
+    txt:SetText(label..": "..v)
+    if setReg.refreshing then return end
+    DB[key] = v
+  end)
+  table.insert(setReg.sliders, { s=sl, txt=txt, key=key, label=label, lo=lo })
+end
+
+local function NewCheck(page, idx, key, label, hook)
+  local col = Mod(idx-1, 2)
+  local row = math.floor((idx-1)/2)
+  local nm = "NSCTCheck_"..key
+  local cb = CreateFrame("CheckButton", nm, page, "OptionsCheckButtonTemplate")
+  cb:SetPoint("TOPLEFT", page, "TOPLEFT", 8 + col*148, -10 - row*28)
+  getglobal(nm.."Text"):SetText(label)
+  cb:SetScript("OnClick", function()
+    DB[key] = (cb:GetChecked() and true or false)
+    if hook then hook() end
+    if NS.RefreshMenu then NS.RefreshMenu() end
+  end)
+  table.insert(setReg.checks, { cb=cb, key=key })
+end
+
+local function NewBtn(parent, text, w, x, y, func)
+  local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+  b:SetWidth(w); b:SetHeight(22); b:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+  b:SetText(text)
+  b:SetScript("OnClick", function() func(); NS.RefreshUI() end)
+  return b
+end
+
+local SOUND_LIST = { "off", "RaidWarning", "TellMessage", "igQuestFailed", "MapPing", "LEVELUP", "AuctionWindowOpen" }
+-- a button that steps through a list of values for one setting
+local function NewCycle(page, y, key, label, list, after)
+  local b = NewBtn(page, label, 280, 10, y, function()
+    local cur = 1
+    for i=1, table.getn(list) do if list[i] == DB[key] then cur = i end end
+    DB[key] = list[Mod(cur, table.getn(list)) + 1]
+    if after then after(DB[key]) end
+  end)
+  table.insert(setReg.cycles, { b=b, key=key, label=label })
+end
+
+function NS.BuildSettings()
+  local w = CreateFrame("Frame", "NSCTSettings", UIParent)
+  setWin = w
+  w:SetWidth(320); w:SetHeight(440); w:SetFrameStrata("DIALOG")
+  w:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+  w:SetBackdrop(BACKDROP); w:SetBackdropColor(0, 0, 0, 0.92)
+  w:SetMovable(true); w:EnableMouse(true); w:RegisterForDrag("LeftButton")
+  w:SetScript("OnDragStart", function() w:StartMoving() end)
+  w:SetScript("OnDragStop", function() w:StopMovingOrSizing() end)
+  w:Hide()
+  local t = w:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  t:SetPoint("TOP", w, "TOP", 0, -12); t:SetText("NameplateSCT-Octo "..VERSION)
+  local x = CreateFrame("Button", nil, w, "UIPanelCloseButton")
+  x:SetPoint("TOPRIGHT", w, "TOPRIGHT", -2, -2)
+  if UISpecialWindows then table.insert(UISpecialWindows, "NSCTSettings") end   -- Esc closes it
+
+  local tabNames = { "Sizes", "Show", "Styles", "Alerts", "More" }
+  local pages = {}
+  for i=1, 5 do
+    local pg = CreateFrame("Frame", nil, w)
+    pg:SetWidth(300); pg:SetHeight(370); pg:SetPoint("TOPLEFT", w, "TOPLEFT", 10, -62)
+    pages[i] = pg
+    local b = CreateFrame("Button", nil, w, "UIPanelButtonTemplate")
+    b:SetWidth(57); b:SetHeight(22); b:SetPoint("TOPLEFT", w, "TOPLEFT", 14 + (i-1)*60, -36)
+    b:SetText(tabNames[i])
+    b:SetScript("OnClick", function()
+      for j=1, 5 do if j == i then pages[j]:Show() else pages[j]:Hide() end end
+    end)
+  end
+  for j=2, 5 do pages[j]:Hide() end
+
+  -- tab 1: sizes
+  NewSlider(pages[1], 1, "fontSize", "Damage size", 8, 60, 1)
+  NewSlider(pages[1], 2, "offTargetSize", "Off-target size", 8, 40, 1)
+  NewSlider(pages[1], 3, "inSize", "Incoming damage size", 8, 60, 1)
+  NewSlider(pages[1], 4, "noteSize", "Aura / heal size", 8, 60, 1)
+  NewSlider(pages[1], 5, "critScale", "Crit scale", 1, 2.5, 0.1)
+  NewSlider(pages[1], 6, "procScale", "Alert / proc scale", 1, 2.5, 0.1)
+  NewSlider(pages[1], 7, "animSpeed", "Animation time (1 = normal)", 0.5, 2, 0.1)
+
+  -- tab 2: what to show
+  NewCheck(pages[2], 1, "showHeals", "Heals")
+  NewCheck(pages[2], 2, "personal", "Personal (damage taken)")
+  NewCheck(pages[2], 3, "showOverkill", "Overkill")
+  NewCheck(pages[2], 4, "showIcon", "Icons")
+  NewCheck(pages[2], 5, "showAuras", "Auras")
+  NewCheck(pages[2], 6, "showMana", "Mana gains")
+  NewCheck(pages[2], 7, "showMisses", "Misses / parry / dodge")
+  NewCheck(pages[2], 8, "showDots", "DoTs")
+  NewCheck(pages[2], 9, "showPet", "Pet damage")
+  NewCheck(pages[2], 10, "showTotem", "Totem damage")
+  NewCheck(pages[2], 11, "personalScroll", "Scroll columns")
+  NewCheck(pages[2], 12, "showTags", "Tags (!, absorbed)")
+  NewCheck(pages[2], 13, "mergeHits", "Merge rapid ticks")
+  NewCheck(pages[2], 14, "smallHits", "Shrink small hits")
+  NewCheck(pages[2], 15, "hideBlizzard", "Hide Blizzard text", function()
+    if DB.hideBlizzard then TurnOffBlizzard() else RestoreBlizzard() end
+  end)
+
+  -- tab 3: motion style of every column + moving them
+  NewCycle(pages[3], -12,  "styleHit",  "Damage numbers", STYLE_LIST)
+  NewCycle(pages[3], -42,  "styleCrit", "Crit numbers", STYLE_LIST)
+  NewCycle(pages[3], -72,  "styleIn",   "Incoming column", STYLE_LIST)
+  NewCycle(pages[3], -102, "styleNote", "Aura / heal column", STYLE_LIST)
+  NewCycle(pages[3], -132, "styleProc", "Alert / proc column", STYLE_LIST)
+  setReg.moveBtn = NewBtn(pages[3], "Move columns", 280, 10, -172, function() NS.SetUnlocked(not NS.unlocked) end)
+  NewBtn(pages[3], "Put columns back in the default place", 280, 10, -202, function() NS.ResetPositions() end)
+  NewBtn(pages[3], "Test numbers", 280, 10, -232, function() NS.DoTest() end)
+  local sh = pages[3]:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  sh:SetPoint("TOPLEFT", pages[3], "TOPLEFT", 12, -266)
+  sh:SetWidth(276); sh:SetJustifyH("LEFT")
+  sh:SetText("up / down = straight, fountain = sideways arc, arc = rainbow, static = stays then fades. Unlock, then drag the three blue boxes.")
+
+  -- tab 4: alerts (low health, low mana) and their sounds
+  NewCheck(pages[4], 1, "alertHP", "Low health alert")
+  NewCheck(pages[4], 2, "alertMana", "Low mana alert")
+  NewSlider(pages[4], 1, "lowHealthPct", "Warn under this health %", 5, 90, 5, 64)
+  NewSlider(pages[4], 2, "lowManaPct", "Warn under this mana %", 5, 90, 5, 64)
+  NewSlider(pages[4], 3, "alertRepeat", "Repeat every (seconds, in combat)", 3, 30, 1, 64)
+  NewCycle(pages[4], -214, "soundHP",   "Low health sound", SOUND_LIST, function(v) NS.Sound(v) end)
+  NewCycle(pages[4], -244, "soundMana", "Low mana sound", SOUND_LIST, function(v) NS.Sound(v) end)
+  NewCycle(pages[4], -274, "soundProc", "Proc / cooldown sound", SOUND_LIST, function(v) NS.Sound(v) end)
+  NewBtn(pages[4], "Test the alerts", 280, 10, -306, function() NS.TestAlerts() end)
+
+  -- tab 5: performance, colours, presets, profiles
+  NewSlider(pages[5], 1, "maxNumbers", "Max numbers on screen", 10, 100, 5)
+  NewSlider(pages[5], 2, "mergeWindow", "Merge window (seconds)", 0.1, 0.6, 0.05)
+  NewSlider(pages[5], 3, "minDamage", "Hide hits below", 0, 1000, 10)
+  setReg.palBtn = NewBtn(pages[5], "Colors", 280, 10, -152, function()
+    local cur = 1
+    for i=1, table.getn(PAL_ORDER) do if PAL_ORDER[i] == DB.palette then cur = i end end
+    DB.palette = PAL_ORDER[Mod(cur, table.getn(PAL_ORDER)) + 1]
+    NS.ApplyPalette()
+  end)
+  local pl = pages[5]:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  pl:SetPoint("TOPLEFT", pages[5], "TOPLEFT", 12, -182); pl:SetText("Presets (reset sizes and switches):")
+  for i=1, table.getn(PRESET_ORDER) do
+    local pn = PRESET_ORDER[i]
+    NewBtn(pages[5], pn, 54, 10 + (i-1)*57, -198, function() NS.ApplyPreset(pn); Msg("preset: "..pn) end)
+  end
+  setReg.profBtn = NewBtn(pages[5], "Profile", 280, 10, -232, function()
+    local list = NS.ProfileNames()
+    local cur = 1
+    for i=1, table.getn(list) do if list[i] == NS.cur then cur = i end end
+    NS.UseProfile(list[Mod(cur, table.getn(list)) + 1])
+  end)
+  local hint = pages[5]:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  hint:SetPoint("TOPLEFT", pages[5], "TOPLEFT", 12, -266)
+  hint:SetWidth(276); hint:SetJustifyH("LEFT")
+  hint:SetText("New profile for this character: /nsct profile save Name. More commands: /nsct")
+end
+
+function NS.RefreshSettings()
+  if not setWin then return end
+  setReg.refreshing = true
+  for i=1, table.getn(setReg.sliders) do
+    local r = setReg.sliders[i]
+    local v = DB[r.key]
+    if v == nil then v = r.lo end
+    r.s:SetValue(v)
+    r.txt:SetText(r.label..": "..v)
+  end
+  for i=1, table.getn(setReg.checks) do
+    local r = setReg.checks[i]
+    r.cb:SetChecked(DB[r.key] and 1 or nil)
+  end
+  for i=1, table.getn(setReg.cycles) do
+    local r = setReg.cycles[i]
+    r.b:SetText(r.label..": "..tostring(DB[r.key]))
+  end
+  setReg.refreshing = false
+  setReg.palBtn:SetText("Colors: "..tostring(DB.palette).."  (click to change)")
+  setReg.profBtn:SetText("Profile: "..tostring(NS.cur).."  (click to switch)")
+  setReg.moveBtn:SetText(NS.unlocked and "Move columns: UNLOCKED (click to lock)" or "Move columns: locked (click to unlock)")
+end
+function NS.OpenSettings()
+  if not setWin then NS.BuildSettings() end
+  if setWin:IsShown() then setWin:Hide()
+  else NS.RefreshUI(); setWin:Show() end
+end
+function NS.RefreshUI()
+  if NS.RefreshMenu then NS.RefreshMenu() end
+  NS.RefreshSettings()
+end
+
+------------------------------------------------------------
 -- MINIMAP BUTTON + MENU (all menu buttons are created ONCE; refresh only changes their text)
 ------------------------------------------------------------
 local mmBtn = CreateFrame("Button", "NSCTMinimapButton", Minimap)
@@ -1142,7 +1947,7 @@ mmBorder:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
 mmBorder:SetWidth(54); mmBorder:SetHeight(54); mmBorder:SetPoint("TOPLEFT", mmBtn, "TOPLEFT", 0, 0)
 
 function NSCT_UpdateMinimapPos()
-  local ang = math.rad(DB.minimapAngle or 45)
+  local ang = math.rad(ROOT.minimapAngle or 45)
   mmBtn:ClearAllPoints()
   mmBtn:SetPoint("CENTER", Minimap, "CENTER", math.cos(ang)*80, math.sin(ang)*80)
 end
@@ -1157,13 +1962,13 @@ mmBtn:SetScript("OnUpdate", function()
     local cx, cy = GetCursorPosition()
     local sc = Minimap:GetEffectiveScale()
     cx = cx/sc; cy = cy/sc
-    DB.minimapAngle = math.deg(math.atan2(cy-my, cx-mx))
+    ROOT.minimapAngle = math.deg(math.atan2(cy-my, cx-mx))
     NSCT_UpdateMinimapPos()
   end
 end)
 
 local ddFrame = CreateFrame("Frame", "NSCTDropdown", UIParent)
-ddFrame:SetWidth(240); ddFrame:SetHeight(415); ddFrame:SetFrameStrata("DIALOG")
+ddFrame:SetWidth(240); ddFrame:SetHeight(250); ddFrame:SetFrameStrata("DIALOG")
 ddFrame:SetBackdrop({bgFile="Interface\\Tooltips\\UI-Tooltip-Background", edgeFile="Interface\\Tooltips\\UI-Tooltip-Border", tile=true, tileSize=16, edgeSize=16, insets={left=4,right=4,top=4,bottom=4}})
 ddFrame:SetBackdropColor(0,0,0,0.9)
 ddFrame:Hide()
@@ -1173,19 +1978,12 @@ ddTitle:SetPoint("TOP", ddFrame, "TOP", 0, -10); ddTitle:SetText("NameplateSCT-O
 local ddButtons = {}
 local function OnOff(v) if v then return "ON" else return "OFF" end end
 local function UpdateDD()
-  ddButtons.size:SetText("Damage size: "..tostring(DB.fontSize))
-  ddButtons.insize:SetText("Incoming size: "..tostring(DB.inSize))
-  ddButtons.notesize:SetText("Aura/heal size: "..tostring(DB.noteSize))
+  ddButtons.move:SetText("Move columns: "..(NS.unlocked and "UNLOCKED" or "locked"))
   ddButtons.heals:SetText("Heals: "..OnOff(DB.showHeals))
   ddButtons.personal:SetText("Personal: "..OnOff(DB.personal))
-  ddButtons.overkill:SetText("Overkill: "..OnOff(DB.showOverkill))
-  ddButtons.icons:SetText("Icons: "..OnOff(DB.showIcon))
   ddButtons.blizz:SetText("Blizzard text: "..(DB.hideBlizzard and "HIDDEN" or "SHOWN"))
-  ddButtons.scroll:SetText("Personal scroll: "..OnOff(DB.personalScroll))
-  ddButtons.area:SetText("Scroll area: "..string.upper(DB.area or "left"))
-  ddButtons.auras:SetText("Auras: "..OnOff(DB.showAuras))
-  ddButtons.mana:SetText("Mana gains: "..OnOff(DB.showMana))
 end
+NS.RefreshMenu = UpdateDD
 local ddIndex = 0
 local function AddDD(key, text, func, closeAfter)
   ddIndex = ddIndex + 1
@@ -1195,7 +1993,7 @@ local function AddDD(key, text, func, closeAfter)
   b:SetText(text)
   b:SetScript("OnClick", function()
     func()
-    UpdateDD()
+    NS.RefreshUI()
     if closeAfter then ddFrame:Hide() end
   end)
   ddButtons[key] = b
@@ -1220,33 +2018,19 @@ local function DoTest()
   ShowRec(selfAnchor, { name=UnitName("player"), self=true, amt=150, crit=false, kind="taken", spell="Frostbolt" })
   ShowRec(selfAnchor, { name=UnitName("player"), self=true, amt=95, crit=false, kind="taken", spell="Arcane Missiles" })
   ShowRec(selfAnchor, { name=UnitName("player"), self=true, amt=66, crit=false, kind="heal", spell="First Aid" })
+  ShowRec(selfAnchor, { name=UnitName("player"), self=true, amt=140, kind="taken", spell="Attack", absorb=40, glance=true })
+  ShowRec(selfAnchor, { name=UnitName("player"), self=true, amt=120, kind="taken", spell="Falling" })
+  ShowRec(plate, { name=nm, self=isSelf, amt=18, kind="reflect", spell="Thorns" })
+  NS.ProcLine("! Clearcasting !", math.floor(DB.noteSize * (DB.procScale or 1.5)), COL.proc, LookupName("Arcane Missiles"))
+  NS.ProcLine("Earth Shock READY", math.floor(DB.noteSize * (DB.procScale or 1.5)), COL.proc, LookupName("Earth Shock"))
 end
 
 AddDD("test", "Test Numbers", DoTest, true)
--- the three font sizes sit together: each click moves to the next size in the list
-local SIZE_STEPS = { 12, 14, 16, 18, 20, 24, 26, 32 }
-local function NextSize(cur)
-  for i=1, table.getn(SIZE_STEPS) do
-    if SIZE_STEPS[i] > cur then return SIZE_STEPS[i] end
-  end
-  return SIZE_STEPS[1]
-end
-AddDD("size", "Damage size", function() DB.fontSize = NextSize(DB.fontSize or 20) end)
-AddDD("insize", "Incoming size", function() DB.inSize = NextSize(DB.inSize or 20) end)
-AddDD("notesize", "Aura/heal size", function() DB.noteSize = NextSize(DB.noteSize or 16) end)
+NS.DoTest = DoTest
+AddDD("settings", "Settings window...", function() NS.OpenSettings() end, true)
+AddDD("move", "Move columns", function() NS.SetUnlocked(not NS.unlocked) end)
 AddDD("heals", "Heals", function() DB.showHeals = not DB.showHeals end)
 AddDD("personal", "Personal", function() DB.personal = not DB.personal end)
-AddDD("overkill", "Overkill", function() DB.showOverkill = not DB.showOverkill end)
-AddDD("icons", "Icons", function() DB.showIcon = not DB.showIcon end)
-AddDD("auras", "Auras", function() DB.showAuras = not DB.showAuras end)
-AddDD("mana", "Mana gains", function() DB.showMana = not DB.showMana end)
-AddDD("scroll", "Personal scroll", function() DB.personalScroll = not DB.personalScroll end)
-AddDD("area", "Scroll area", function()
-  local a = DB.area
-  if a == "left" then DB.area = "right" elseif a == "right" then DB.area = "center" else DB.area = "left" end
-  DB.areaX = nil; DB.areaY = nil
-  PlaceAreas()
-end)
 AddDD("blizz", "Blizzard text", function()
   if DB.hideBlizzard then DB.hideBlizzard = false; RestoreBlizzard()
   else DB.hideBlizzard = true; TurnOffBlizzard() end
@@ -1258,11 +2042,11 @@ mmBtn:SetScript("OnClick", function()
   if arg1 == "RightButton" then
     DB.personal = not DB.personal
     Msg("Personal "..OnOff(DB.personal))
-    UpdateDD()
+    NS.RefreshUI()
   else
     if ddFrame:IsShown() then ddFrame:Hide()
     else
-      UpdateDD()
+      NS.RefreshUI()
       ddFrame:ClearAllPoints()
       ddFrame:SetPoint("TOPRIGHT", Minimap, "BOTTOMRIGHT", 0, -10)
       ddFrame:Show()
@@ -1287,10 +2071,217 @@ local function Flag(cur, val)
   return not cur
 end
 
+
+-- v3.0 commands live in their own table (keeps the main command handler small)
+local CHANGELOG = {
+  "3.1 - fall damage, Thorns / damage shields, separate alert column (procs, cooldowns, low health / mana) with sounds, motion style for every column",
+  "3.0 - draggable columns, settings window, profiles + presets, colour sets, hit merging, tags (crit/absorb/resist), proc + cooldown alerts, hide-spell filter, performance cap, /nsct report, remembered icons, version check",
+  "2.7 - heals from any source via health bar (bandages), grouped size buttons, credits",
+  "2.6 - heals / potions / bandages in the aura column, incoming + aura sizes, caster icons",
+  "2.0 - self-heals, overkill from the log, menu built once, damage on the right plate (twins, totems)",
+}
+local CMD = {}
+local function Names(t)
+  local list = {}
+  for k in pairs(t or {}) do table.insert(list, k) end
+  table.sort(list)
+  return list
+end
+local function Join(list)
+  local out = ""
+  for i=1, table.getn(list) do
+    if i > 1 then out = out..", " end
+    out = out..list[i]
+  end
+  if out == "" then out = "(none)" end
+  return out
+end
+-- sound names are case sensitive: map what was typed onto the known name
+local function SoundName(typed)
+  if not typed or typed == "" then return "off" end
+  local l = string.lower(typed)
+  for i=1, table.getn(SOUND_LIST) do if string.lower(SOUND_LIST[i]) == l then return SOUND_LIST[i] end end
+  return typed
+end
+local function SubCmd(val)
+  local _, _, sub, rest = string.find(val or "", "^(%S+)%s*(.*)$")
+  return sub, rest
+end
+CMD.unlock = function() NS.SetUnlocked(true) end
+CMD.lock = function() NS.SetUnlocked(false) end
+CMD.move = function() NS.SetUnlocked(not NS.unlocked) end
+CMD.config = function() NS.OpenSettings() end
+CMD.settings = CMD.config
+CMD.options = CMD.config
+CMD.palette = function(val)
+  if PALETTES[val] then DB.palette = val
+  else
+    local cur = 1
+    for i=1, table.getn(PAL_ORDER) do if PAL_ORDER[i] == DB.palette then cur = i end end
+    DB.palette = PAL_ORDER[Mod(cur, table.getn(PAL_ORDER)) + 1]
+  end
+  NS.ApplyPalette()
+  Msg("colors: "..DB.palette.."   (choose with /nsct palette "..Join(PAL_ORDER)..")")
+end
+CMD.preset = function(val)
+  if NS.ApplyPreset(val) then Msg("preset applied: "..val.."  (your colors, hidden spells and alert lists were kept)")
+  else Msg("presets: "..Join(PRESET_ORDER).."   example: /nsct preset healer") end
+end
+CMD.profile = function(val, raw)
+  local sub, rest = SubCmd(raw)
+  sub = string.lower(sub or "")
+  if sub == "save" and rest ~= "" then
+    ROOT.profiles[rest] = Copy(DB)
+    NS.UseProfile(rest); Msg("profile saved and in use for this character: "..rest)
+  elseif sub == "load" or sub == "use" then
+    local n = NS.FindProfile(rest)
+    if n then NS.UseProfile(n); Msg("profile in use: "..n) else Msg("no such profile. Profiles: "..Join(NS.ProfileNames())) end
+  elseif sub == "delete" then
+    local n = NS.FindProfile(rest)
+    if not n then Msg("no such profile")
+    elseif n == "Default" then Msg("the Default profile cannot be deleted")
+    else
+      ROOT.profiles[n] = nil
+      for k, v in pairs(ROOT.chars) do if v == n then ROOT.chars[k] = "Default" end end
+      if NS.cur == n then NS.UseProfile("Default") end
+      Msg("profile deleted: "..n)
+    end
+  else
+    Msg("profile in use: "..tostring(NS.cur).."   all profiles: "..Join(NS.ProfileNames()))
+    Msg("/nsct profile save Name | load Name | delete Name   (each character remembers its own profile)")
+  end
+end
+CMD.hide = function(val)
+  if val == "" then Msg("/nsct hide <spell name>   hides that spell's numbers (example: /nsct hide attack)") return end
+  DB.hiddenSpells[val] = true; Msg("hidden: "..val.."   (/nsct unhide "..val.." to bring it back)")
+end
+CMD.unhide = function(val)
+  if val == "all" then DB.hiddenSpells = {}; Msg("no spells hidden"); return end
+  DB.hiddenSpells[val] = nil; Msg("unhidden: "..val)
+end
+CMD.hidden = function() Msg("hidden spells: "..Join(Names(DB.hiddenSpells))) end
+CMD.minhit = function(val)
+  local n = tonumber(val)
+  if not n then Msg("/nsct minhit 50   (hide your hits smaller than 50, crits always show; 0 = off)"); return end
+  DB.minDamage = math.max(0, n); Msg("hits below "..DB.minDamage.." are hidden")
+end
+CMD.totems = function(val) DB.showTotem = Flag(DB.showTotem, val); Msg("Totem damage "..OnOff(DB.showTotem)) end
+CMD.tags = function(val) DB.showTags = Flag(DB.showTags, val); Msg("Tags (crit !, absorbed ...) "..OnOff(DB.showTags)) end
+CMD.merge = function(val) DB.mergeHits = Flag(DB.mergeHits, val); Msg("Merge rapid ticks "..OnOff(DB.mergeHits)) end
+CMD.maxnumbers = function(val)
+  local n = tonumber(val)
+  if not n then Msg("/nsct maxnumbers 40   (most numbers on screen at once)"); return end
+  DB.maxNumbers = math.max(10, math.min(100, n)); Msg("max numbers on screen = "..DB.maxNumbers)
+end
+CMD.proc = function(val, raw)
+  local sub, rest = SubCmd(val)
+  local _, rawrest = SubCmd(raw or "")
+  if sub == "add" and rest ~= "" then DB.procs[rest] = true; Msg("proc alert added: "..rest)
+  elseif sub == "remove" and rest ~= "" then DB.procs[rest] = nil; Msg("proc alert removed: "..rest)
+  elseif sub == "sound" then
+    if rest == "on" or rest == "" then DB.soundProc = "MapPing" else DB.soundProc = SoundName(rawrest) end
+    NS.Sound(DB.soundProc); Msg("Proc / cooldown sound: "..tostring(DB.soundProc))
+  elseif sub == "scale" and tonumber(rest) then DB.procScale = math.max(1, math.min(3, tonumber(rest))); Msg("proc alert scale = "..DB.procScale)
+  elseif sub == "default" then DB.procs = Copy(defaults.procs); Msg("proc list reset")
+  else
+    Msg("proc alerts (big text when you gain these): "..Join(Names(DB.procs)))
+    Msg("/nsct proc add Name | remove Name | sound on/off | scale 1.5 | default")
+  end
+end
+CMD.alert = function(val, raw)
+  local sub, rest = SubCmd(val)
+  local _, rawrest = SubCmd(raw or "")
+  local n = tonumber(rest)
+  if sub == "hp" or sub == "health" then
+    if rest == "off" then DB.alertHP = false; Msg("low health alert OFF")
+    elseif n then DB.alertHP = true; DB.lowHealthPct = math.max(5, math.min(90, n)); Msg("low health alert under "..DB.lowHealthPct.."%") end
+  elseif sub == "mana" then
+    if rest == "off" then DB.alertMana = false; Msg("low mana alert OFF")
+    elseif n then DB.alertMana = true; DB.lowManaPct = math.max(5, math.min(90, n)); Msg("low mana alert under "..DB.lowManaPct.."%") end
+  elseif sub == "sound" then
+    local which, snd = SubCmd(rawrest)
+    which = string.lower(which or "")
+    snd = SoundName(snd)
+    if which == "hp" then DB.soundHP = snd; NS.Sound(snd); Msg("low health sound: "..snd)
+    elseif which == "mana" then DB.soundMana = snd; NS.Sound(snd); Msg("low mana sound: "..snd)
+    elseif which == "proc" then DB.soundProc = snd; NS.Sound(snd); Msg("proc sound: "..snd)
+    else Msg("/nsct alert sound hp|mana|proc <name or off>   names: "..Join(SOUND_LIST)) end
+  elseif sub == "test" then NS.TestAlerts()
+  else
+    Msg("low health: "..(DB.alertHP and (DB.lowHealthPct.."%") or "off").."  low mana: "..(DB.alertMana and (DB.lowManaPct.."%") or "off").."  sounds: "..tostring(DB.soundHP).." / "..tostring(DB.soundMana).." / "..tostring(DB.soundProc))
+    Msg("/nsct alert hp 35 | hp off | mana 20 | mana off | sound hp RaidWarning | test")
+  end
+end
+CMD.style = function(val)
+  local KEYS = { damage="styleHit", crit="styleCrit", ["in"]="styleIn", incoming="styleIn", aura="styleNote", note="styleNote", proc="styleProc", alert="styleProc" }
+  local which, st = SubCmd(val)
+  local ok = false
+  for i=1, table.getn(STYLE_LIST) do if STYLE_LIST[i] == st then ok = true end end
+  if which and KEYS[which] and ok then DB[KEYS[which]] = st; Msg(which.." style: "..st)
+  else Msg("/nsct style damage|crit|in|aura|proc "..Join(STYLE_LIST)) end
+end
+CMD.resetpos = function() NS.ResetPositions(); Msg("columns are back in the default place") end
+CMD.cd = function(val)
+  local sub, rest = SubCmd(val)
+  if sub == "add" and rest ~= "" then
+    ScanSpellbook()
+    if bookIdx[rest] then
+      local nm = GetSpellName(bookIdx[rest], "spell")
+      DB.cdWatch[rest] = nm; Msg("cooldown alert added: "..tostring(nm))
+    else Msg("'"..rest.."' is not in your spellbook (type the spell name)") end
+  elseif sub == "remove" and rest ~= "" then DB.cdWatch[rest] = nil; Msg("cooldown alert removed: "..rest)
+  else
+    local list = {}
+    for k, v in pairs(DB.cdWatch) do table.insert(list, v) end
+    table.sort(list)
+    Msg("cooldown alerts (shows 'NAME READY' when the cooldown ends): "..Join(list))
+    Msg("/nsct cd add Earth Shock | remove Earth Shock")
+  end
+end
+CMD.lines = function()
+  local n = table.getn(lineLog)
+  if n == 0 then Msg("no heal / bandage chat lines seen yet. Use a bandage, then type /nsct lines"); return end
+  Msg("last chat lines about heals (paste these if a heal does not show):")
+  for i=1, n do DEFAULT_CHAT_FRAME:AddMessage("  ["..tostring(lineLog[i].ev).."] "..lineLog[i].msg) end
+end
+CMD.changelog = function()
+  for i=1, table.getn(CHANGELOG) do DEFAULT_CHAT_FRAME:AddMessage("  "..CHANGELOG[i]) end
+end
+CMD.about = function()
+  Msg("NameplateSCT-Octo "..VERSION)
+  DEFAULT_CHAT_FRAME:AddMessage("  Original addon: Nameplate Scrolling Combat Text by mpstark and Justwait")
+  DEFAULT_CHAT_FRAME:AddMessage("  WotLK 3.3.5a port: bkader (MIT). First 1.12 code: Meta AI. Rewritten and extended with Claude.")
+  if ROOT.newest then DEFAULT_CHAT_FRAME:AddMessage("  newest version seen from other players: "..ROOT.newest) end
+end
+CMD.credits = CMD.about
+CMD.report = function()
+  local function yes(f) if type(f) == "function" then return "yes" end return "no" end
+  local ours, others = 0, 0
+  for i=1, table.getn(errKeys) do
+    if errs[errKeys[i]].addon == ADDON then ours = ours + 1 else others = others + 1 end
+  end
+  local gv, gb = nil, nil
+  if GetBuildInfo then gv, gb = GetBuildInfo() end
+  Msg("--- report (copy these lines into a bug report) ---")
+  DEFAULT_CHAT_FRAME:AddMessage("NameplateSCT-Octo "..VERSION.." | "..tostring(UnitName("player")).." | client "..tostring(gv).." build "..tostring(gb))
+  DEFAULT_CHAT_FRAME:AddMessage("profile "..tostring(NS.cur).." | colors "..tostring(DB.palette).." | merge "..OnOff(DB.mergeHits).." | tags "..OnOff(DB.showTags).." | scroll "..OnOff(DB.personalScroll).." | area "..tostring(DB.area))
+  DEFAULT_CHAT_FRAME:AddMessage("SuperWoW SpellInfo: "..yes(SpellInfo).." | Nampower: "..yes(GetNampowerVersion).." | UnitXP: "..yes(UnitXP))
+  DEFAULT_CHAT_FRAME:AddMessage("combat log events seen: "..STAT.cl.." | chat lines seen: "..STAT.chat.." | plates "..plateCount.." (with GUID "..plateGuidCount..") | GUID mismatch: "..tostring(guidMismatch))
+  DEFAULT_CHAT_FRAME:AddMessage("errors: "..ours.." from this addon, "..others.." from others | numbers on screen: "..table.getn(active))
+  if STAT.cl == 0 then DEFAULT_CHAT_FRAME:AddMessage("!! no combat log events seen: ClassicAPI may be missing, damage will rely on chat lines") end
+end
+
 SLASH_NSCT1 = "/nsct"; SLASH_NSCT2 = "/nameplatesct"
 SlashCmdList["NSCT"] = function(msg)
-  msg = string.lower(msg or "")
+  local raw = msg or ""
+  msg = string.lower(raw)
   local _, _, cmd, val = string.find(msg, "^(%S+)%s*(.*)$")
+  if cmd and CMD[cmd] then
+    local _, _, _, rawval = string.find(raw, "^(%S+)%s*(.*)$")   -- same text but keeps capital letters (profile names)
+    CMD[cmd](val, rawval or "")
+    NS.RefreshUI()
+    return
+  end
   if cmd == "test" then DoTest()
   elseif cmd == "size" then
     local _, _, which, num = string.find(val, "^(%a+)%s+(%d+)$")
@@ -1312,8 +2303,8 @@ SlashCmdList["NSCT"] = function(msg)
   elseif cmd == "scroll" then DB.personalScroll = Flag(DB.personalScroll, val); Msg("Personal scroll "..OnOff(DB.personalScroll))
   elseif cmd == "area" then
     local _, _, ax, ay = string.find(val, "^(-?%d+)%s+(-?%d+)$")
-    if ax then DB.areaX = tonumber(ax); DB.areaY = tonumber(ay); DB.area = "custom"
-    elseif val == "left" or val == "right" or val == "center" then DB.area = val; DB.areaX = nil; DB.areaY = nil
+    if ax then DB.inX = tonumber(ax); DB.inY = tonumber(ay); DB.noteX = -tonumber(ax); DB.noteY = tonumber(ay); DB.areaX = nil; DB.areaY = nil; DB.area = "custom"
+    elseif val == "left" or val == "right" or val == "center" then DB.area = val; DB.areaX = nil; DB.areaY = nil; DB.inX = nil; DB.inY = nil; DB.noteX = nil; DB.noteY = nil
     else Msg("/nsct area left | right | center | X Y  (example: /nsct area -300 -60)") end
     PlaceAreas(); Msg("Scroll area: "..tostring(DB.area))
   elseif cmd == "auras" then DB.showAuras = Flag(DB.showAuras, val); Msg("Auras "..OnOff(DB.showAuras))
@@ -1356,10 +2347,13 @@ SlashCmdList["NSCT"] = function(msg)
       for i=1, table.getn(list) do Msg("  "..name.." -> "..tostring(P[list[i]].guid)) end
     end
   else
-    Msg("--- NameplateSCT-Octo ---")
-    Msg("/nsct test | size 20 | size in 22 | size aura 16 | heals on/off | dots on/off | overkill on/off")
-    Msg("/nsct misses | pet | icon | personal on/off | debug | guid | blizz hide/show | auras on/off | mana on/off")
-    Msg("/nsct scroll on/off | area left/right/center or X Y")
-    Msg("/nsct errors = list caught Lua errors (all addons) | /nsct errors clear")
+    Msg("--- NameplateSCT-Octo "..VERSION.." ---")
+    Msg("/nsct config = settings window | unlock / lock = move the columns | test | resetpos")
+    Msg("/nsct alert (low health / mana + sounds) | style in fountain | proc add X | cd add X")
+    Msg("/nsct palette | preset healer | profile save Name | hide <spell> | minhit 50")
+    Msg("/nsct size 20 | size in 22 | size aura 16 | heals | dots | overkill | misses | pet | totems | tags | merge | icon")
+    Msg("/nsct personal | scroll | area left/right/center or X Y | auras | mana | blizz hide/show | maxnumbers 40")
+    Msg("/nsct report | lines | errors | changelog | about | debug | guid")
   end
+  NS.RefreshUI()
 end

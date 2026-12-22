@@ -5,6 +5,12 @@ Floating combat text over enemy nameplates for **Turtle WoW / OctoWoW (1.12.1)**
 - Damage, DoTs, totems, heals, misses and overkill pop up over the mob you hit
 - Damage taken scrolls in its own column; auras, mana and health you gain (heals, potions, bandages) scroll in a second one, so nothing stacks
 - Crits bigger, small hits smaller, spell and weapon icons, colorblind-friendly colors (cyan = you, orange = totems)
+- Tags after the number: `!` for crits, `(40 absorbed)`, `(glancing)`, `(crushing)`; rapid DoT / totem / pet ticks merge into one number (`60 x3`)
+- Settings window (5 tabs) with sliders, three colour sets (one is colorblind-safe), presets, per-character profiles
+- Three scroll columns you can drag anywhere: incoming damage, auras / health gained, and a separate **alert column** (procs, "cooldown ready", low health, low mana)
+- Each column, the damage numbers and the crits have their own motion style: up, down, fountain, arc or static
+- Low health and low mana warnings with a sound you can pick (or turn off)
+- Fall damage (Personal) and Thorns / Lightning Shield / other damage shields that hit the enemy
 - Hides Blizzard's combat text and restores it on logout
 - One `.lua` and one `.toc`, no libraries
 
@@ -18,7 +24,9 @@ A 1.12.1 client with VanillaFixes, **SuperWoW** and **ClassicAPI**. Nampower and
 
 ## Install
 
-Delete any old `NameplateSCT-Octo` folder, drop the new one into `Interface/AddOns`, and restart the game. Type `/nsct` for commands, or left-click the minimap button (Cleave icon) for the menu. Right-click it to toggle Personal.
+Delete any old `NameplateSCT-Octo` folder, drop the new one into `Interface/AddOns`, and restart the game. Type `/nsct config` for the settings window, `/nsct` for the command list, or left-click the minimap button (Cleave icon) for the short menu. Right-click it to toggle Personal.
+
+Upgrading from 2.x: your old settings are moved into a profile called `Default` automatically.
 
 ## Commands
 
@@ -26,6 +34,26 @@ Everything also works as `/nameplatesct`. `on/off` is optional; leaving it out t
 
 | Command | What it does |
 | --- | --- |
+| `/nsct config` | Settings window (Sizes, Show, More tabs) |
+| `/nsct unlock` / `/nsct lock` | Drag the three columns (blue boxes) to a new place, then lock them |
+| `/nsct resetpos` | Puts the columns back in the default place |
+| `/nsct style damage|crit|in|aura|proc <up/down/fountain/arc/static>` | Motion style of each column / the numbers over plates |
+| `/nsct alert` | Shows the low health / low mana settings |
+| `/nsct alert hp 35`, `alert hp off`, `alert mana 20`, `alert mana off` | Warn when health or mana drops under that percent |
+| `/nsct alert sound hp|mana|proc <name or off>` | Sound for each alert (names: `RaidWarning`, `TellMessage`, `igQuestFailed`, `MapPing`, `LEVELUP`, `AuctionWindowOpen`) |
+| `/nsct alert test` | Plays and shows the alerts |
+| `/nsct palette [default/okabe/contrast]` | Colour set (`okabe` is colorblind-safe: blue / orange / yellow) |
+| `/nsct preset default/dps/tank/healer/minimal` | One-click setups (keeps your colours, hidden spells and alert lists) |
+| `/nsct profile save Name` / `load Name` / `delete Name` | Named setting profiles; each character remembers its own |
+| `/nsct hide <spell>`, `unhide <spell>`, `hidden` | Hide the numbers of noisy spells |
+| `/nsct minhit 50` | Hide your hits below 50 (crits always show) |
+| `/nsct proc add Name` / `remove Name` / `sound MapPing` / `scale 1.5` | Big alert text (in the alert column) when you gain these buffs |
+| `/nsct cd add Earth Shock` / `remove ...` | Shows "Earth Shock READY" when the cooldown ends |
+| `/nsct totems`, `tags`, `merge` `on/off` | Totem damage, `!`/absorb tags, merging of rapid ticks |
+| `/nsct maxnumbers 40` | Most numbers on screen at once (performance cap) |
+| `/nsct report` | Prints version, detected mods and counters to paste into a bug report |
+| `/nsct lines` | Prints the last chat lines that mention heals or bandages |
+| `/nsct changelog`, `/nsct about` | Version history and credits |
 | `/nsct test` | Shows sample numbers, including the scroll columns |
 | `/nsct size 20` | Font size of the damage numbers over nameplates |
 | `/nsct size in 22` | Font size of the incoming damage column |
@@ -43,25 +71,24 @@ Everything also works as `/nameplatesct`. `on/off` is optional; leaving it out t
 
 ## Reporting bugs
 
-Include the output of `/nsct errors`. For wrong-plate numbers also include `/nsct guid`, and for missing numbers turn on `/nsct debug` and copy the lines it prints.
+Include the output of `/nsct report` and `/nsct errors`. For wrong-plate numbers also include `/nsct guid`. For a heal that does not show, use it once and paste `/nsct lines`. For other missing numbers turn on `/nsct debug` and copy the lines it prints.
+
+## Screenshots
+
+_None yet. Add pictures to a `screenshots` folder in the repository and link them here (a plain PNG from in-game, one with numbers over a mob and one of the settings window, helps new users most)._
 
 ## Known gaps (good first contributions)
 
-1. Test and fix other classes (Mage, Warrior, Rogue, Priest and so on).
-2. Settings: colors, font, animation, number position. Colorblind-safe presets.
-3. Per-character settings (currently one saved setup per account).
-4. More icons and class-specific spells; check stances, combo points and hunter pets.
-5. Non-English clients (chat parsing assumes English).
-6. Heals on other players, overheal and absorbs.
+1. Test and fix other classes (Mage, Warrior, Rogue, Priest and so on). Everything was tested in-game on a Shaman only.
+2. Font choice and number position (above the plate) are not configurable yet.
+3. The icon list for other classes is a best guess; wrong icons are corrected automatically from your own spellbook and remembered.
+4. Chat-line parsing is English first. Heal lines use the game's own text templates when they exist; the combat log, which does not depend on language, is the main source.
+5. Check stances, combo points and hunter pets.
+6. Overheal is not shown.
 7. Other players' totems can show their damage (the combat log does not say whose totem it is).
-8. Draggable scroll columns.
-9. Class-specific popups (procs, execute ranges, combo points).
-10. Tested together with MSBT, no known issue so far.
-
-## Known Issues
-
-- **Overkill:** Overkill only shows in `/nsct test`. In real combat on 1.12, ClassicAPI does not send overkill data, so nothing will show. This is a 1.12 limitation, not a bug.
-- **Requires ClassicAPI + SuperWoW:** This addon will not work without ClassicAPI (for combat log) and SuperWoW (for nameplate GUIDs). Install those first.
+8. Cooldown alerts only cover spells in your spellbook, not items or pet abilities.
+9. Not tested together with MSBT; disable MSBT while using this addon.
+10. The in-game version check only sees other players of this addon in your party, raid or guild (there is no internet access in the 1.12 client).
 
 ## Credits
 
