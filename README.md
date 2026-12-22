@@ -2,7 +2,7 @@
 
 Floating combat text over enemy nameplates for **Turtle WoW / OctoWoW (1.12.1)**.
 
-- Damage, DoTs, totems, heals, misses and overkill pop up over the mob you hit
+- Damage, DoTs, totems, heals and misses pop up over the mob you hit
 - Damage taken scrolls in its own column; auras, mana and health you gain (heals, potions, bandages) scroll in a second one, so nothing stacks
 - Crits bigger, small hits smaller, spell and weapon icons, colorblind-friendly colors (cyan = you, orange = totems)
 - Tags after the number: `!` for crits, `(40 absorbed)`, `(glancing)`, `(crushing)`; rapid DoT / totem / pet ticks merge into one number (`60 x3`)
@@ -12,6 +12,7 @@ Floating combat text over enemy nameplates for **Turtle WoW / OctoWoW (1.12.1)**
 - Low health and low mana warnings with a sound you can pick (or turn off)
 - Fall damage (Personal) and Thorns / Lightning Shield / other damage shields that hit the enemy
 - Hides Blizzard's combat text and restores it on logout
+- Compatible with MSBT, tested running both at the same time
 - One `.lua` and one `.toc`, no libraries
 
 ## Status
@@ -87,8 +88,9 @@ _None yet. Add pictures to a `screenshots` folder in the repository and link the
 6. Overheal is not shown.
 7. Other players' totems can show their damage (the combat log does not say whose totem it is).
 8. Cooldown alerts only cover spells in your spellbook, not items or pet abilities.
-9. Not tested together with MSBT; disable MSBT while using this addon.
+9. Works alongside MSBT (tested together); you can run both, though you may want to turn off duplicate numbers in one of them.
 10. The in-game version check only sees other players of this addon in your party, raid or guild (there is no internet access in the 1.12 client).
+11. Overkill still does not show, even with `/nsct overkill on`. The toggle exists, but the overkill amount is not being displayed yet.
 
 ## Credits
 
