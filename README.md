@@ -1,6 +1,6 @@
-# NameplateSCT-Octo (beta)
+# NameplateSCT-Vanilla (beta)
 
-Floating combat text over enemy nameplates for **Turtle WoW / OctoWoW (1.12.1)**.
+Floating combat text over enemy nameplates for Vanilla WoW (1.12.1).**.
 
 - Damage, DoTs, totems, heals and misses pop up over the mob you hit
 - Damage taken scrolls in its own column; auras, mana and health you gain (heals, potions, bandages) scroll in a second one, so nothing stacks
