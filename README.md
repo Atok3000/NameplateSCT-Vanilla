@@ -83,7 +83,7 @@ _None yet. Add pictures to a `screenshots` folder in the repository and link the
 
 ## Known gaps (good first contributions)
 
-1. Test and fix other classes (Mage, Warrior, Rogue, Priest and so on). Everything was tested in-game on a Shaman only.
+1. Test and fix other classes (Mage, Warrior, Priest and so on), and test at higher levels. So far it was tested mainly on a Shaman, plus low level Druid, Rogue and Paladin characters. Raid compatibility is not confirmed yet.
 2. Font choice and number position (above the plate) are not configurable yet.
 3. The icon list for other classes is a best guess; wrong icons are corrected automatically from your own spellbook and remembered.
 4. Chat-line parsing is English first. Heal lines use the game's own text templates when they exist; the combat log, which does not depend on language, is the main source.
