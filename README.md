@@ -27,6 +27,10 @@ Beta. Overkill is off by default (`/nsct overkill on`). First coded by **Meta AI
 
 ## Install
 
+INSTALL: After unzipping, rename the folder to NameplateSCT-Octo
+It must match the .toc file inside, or it will not show in the addons list.
+Then put it in Interface/AddOns and restart the game.
+
 Delete any old `NameplateSCT-Octo` folder, drop the new one into `Interface/AddOns` (keep the folder name `NameplateSCT-Octo`), and restart the game. A welcome window opens once on the first run. Type `/nsct config` for the settings window, `/nsct` for the command list, or left-click the minimap button (Cleave icon) for the short menu. Right-click it to toggle Personal.
 
 Upgrading from 2.x: your old settings are moved into a profile called `Default` automatically.
@@ -79,7 +83,11 @@ Include the output of `/nsct report` and `/nsct errors`. For wrong-plate numbers
 
 ## Screenshots
 
-_None yet. Add pictures to a `screenshots` folder in the repository and link them here (a plain PNG from in-game, one with numbers over a mob and one of the settings window, helps new users most)._
+![Configuration Window](config.png)
+
+![Damage numbers over a mob](combat.png)
+
+![Testing Number](testing.png)
 
 ## Known gaps (good first contributions)
 
