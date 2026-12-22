@@ -76,7 +76,11 @@ Include the output of `/nsct report` and `/nsct errors`. For wrong-plate numbers
 
 ## Screenshots
 
-_None yet. Add pictures to a `screenshots` folder in the repository and link them here (a plain PNG from in-game, one with numbers over a mob and one of the settings window, helps new users most)._
+![Damage numbers over a mob](combat.png)
+
+![Settings window](config.png)
+
+![Test Number and Scroll Area](testing.png)
 
 ## Known gaps (good first contributions)
 
