@@ -1,17 +1,18 @@
--- NameplateSCT-Octo v3.1
+-- NameplateSCT-Vanilla v3.2   (the folder and file names stay NameplateSCT-Octo on purpose, so updates just replace the folder)
 -- Original addon: Nameplate Scrolling Combat Text by mpstark and Justwait
 --   https://www.curseforge.com/wow/addons/nameplate-scrolling-combat-text
 -- WotLK 3.3.5a version: NameplateSCT_WoTLK by bkader (MIT license)
 -- First coder of this 1.12 version: Meta AI (meta.ai); rewritten and extended with Claude (AI).
 -- See README.md and LICENSE.
--- Floating combat numbers over enemy nameplates for OctoWoW / Turtle WoW (1.12.1)
+-- Floating combat numbers over enemy nameplates for Vanilla 1.12 (tested on OctoWoW / Turtle WoW 1.12.1)
 -- Standalone: no Ace, no Libs, no Locales. Written in Lua 5.0 style (no # operator, no string.match).
--- Needs: ClassicAPI (combat log event), SuperWoW (nameplate GUIDs via frame:GetName(1)).
+-- Best with: ClassicAPI (combat log event) and SuperWoW (nameplate GUIDs via frame:GetName(1)).
 
 ------------------------------------------------------------
 -- SETTINGS
 ------------------------------------------------------------
-local VERSION = "3.1"
+local VERSION = "3.2"
+local TITLE = "NameplateSCT-Vanilla"      -- name shown in game; ADDON below stays the folder name
 local defaults = {
   fontSize=20, offTargetSize=15, offTargetAlpha=0.5, alpha=1,
   critScale=1.5, smallHitsScale=0.66, smallHits=true,
@@ -733,7 +734,13 @@ local function ShowRec(plate, rec)
 
   -- Overkill: only on a killing blow (combat log overkill field > 0)
   if DB.showOverkill and rec.overkill and rec.overkill > 0 and kind ~= "heal" and kind ~= "miss" and kind ~= "taken" then
-    Spawn(plate, "Overkill "..Format(rec.overkill), size*0.7, alpha, COL.overkill, "static", nil, 1.5, 4)
+    -- always drawn like a crit (crit size, crit motion style), so it never looks like a small hit
+    local osz = size
+    if not rec.crit then osz = size * DB.critScale end
+    local oanim = PLATE_ANIM[DB.styleCrit or "up"] or "verticalUp"
+    local oy = 6
+    if oanim == "verticalUp" then oy = 6 + osz end        -- start above the damage number so they do not overlap
+    Spawn(plate, "Overkill "..Format(rec.overkill), osz, alpha, COL.overkill, oanim, nil, 1.5, oy)
   end
 end
 
@@ -1063,6 +1070,24 @@ f:SetScript("OnEvent", Safe("combat log", function()
   end
   if event ~= "COMBAT_LOG_EVENT_UNFILTERED" then return end
 
+  if DB.debug and type(arg3) == "boolean" and arg2 and (string.find(arg2, "DAMAGE") or string.find(arg2, "HEAL")) then
+    Dbg("RAW 1-24: "..tostring(arg1).." | "..tostring(arg2).." | "..tostring(arg3).." | "..tostring(arg4).." | "..tostring(arg5)
+      .." | "..tostring(arg6).." | "..tostring(arg7).." | "..tostring(arg8).." | "..tostring(arg9).." | "..tostring(arg10)
+      .." | "..tostring(arg11).." | "..tostring(arg12).." | "..tostring(arg13).." | "..tostring(arg14).." | "..tostring(arg15)
+      .." | "..tostring(arg16).." | "..tostring(arg17).." | "..tostring(arg18).." | "..tostring(arg19).." | "..tostring(arg20)
+      .." | "..tostring(arg21).." | "..tostring(arg22).." | "..tostring(arg23).." | "..tostring(arg24))
+  end
+  if type(arg3) == "boolean" then
+    -- This client sends the retail-style combat log: hideCaster, srcGUID, srcName, srcFlags, srcRaidFlags,
+    -- destGUID, destName, destFlags, destRaidFlags, then the suffix (spell id, name, school, amount, overkill ...).
+    -- Shift it into the layout the rest of this function reads (src/dst names, suffix starting at arg9).
+    local a4, a5, a6, a8, a9, a10 = arg4, arg5, arg6, arg8, arg9, arg10
+    local s12, s13, s14, s15, s16, s17 = arg12, arg13, arg14, arg15, arg16, arg17
+    local s18, s19, s20, s21, s22, s23 = arg18, arg19, arg20, arg21, arg22, arg23
+    arg3, arg4, arg5, arg6, arg7, arg8 = a4, a5, a6, a8, a9, a10
+    arg9, arg10, arg11, arg12, arg13, arg14 = s12, s13, s14, s15, s16, s17
+    arg15, arg16, arg17, arg18, arg19, arg20 = s18, s19, s20, s21, s22, s23
+  end
   local sub, srcGUID, src, destGUID, dst = arg2, arg3, arg4, arg6, arg7
   if not sub then return end
   STAT.cl = STAT.cl + 1
@@ -1097,6 +1122,11 @@ f:SetScript("OnEvent", Safe("combat log", function()
 
   if DB.debug and (string.find(sub, "DAMAGE") or string.find(sub, "HEAL")) then
     Dbg(sub.." "..tostring(src).." -> "..tostring(dst).." guid="..tostring(destGUID))
+    -- raw combat-log fields, so we can see exactly what this client sends (amount, overkill ...)
+    Dbg("NORM 1-20: "..tostring(arg1).." | "..tostring(arg2).." | "..tostring(arg3).." | "..tostring(arg4).." | "..tostring(arg5)
+      .." | "..tostring(arg6).." | "..tostring(arg7).." | "..tostring(arg8).." | "..tostring(arg9).." | "..tostring(arg10)
+      .." | "..tostring(arg11).." | "..tostring(arg12).." | "..tostring(arg13).." | "..tostring(arg14).." | "..tostring(arg15)
+      .." | "..tostring(arg16).." | "..tostring(arg17).." | "..tostring(arg18).." | "..tostring(arg19).." | "..tostring(arg20))
   end
 
   -- HEALS (self-heals show over my character)
@@ -1522,6 +1552,7 @@ function NS.OnLogin()
   if not pick or not ROOT.profiles[pick] then pick = "Default" end
   NS.UseProfile(pick)
   NS.verAt = GetTime() + 8
+  if not ROOT.welcomed then NS.welcomeAt = GetTime() + 6 end     -- first run: show the welcome window once
 end
 
 function NS.ProfileNames()
@@ -1722,6 +1753,7 @@ function NS.tick(now)
   NS.CheckCooldowns(now)
   NS.CheckLow(now)
   if NS.verAt and now >= NS.verAt then NS.verAt = nil; NS.SendVersion() end
+  if NS.welcomeAt and now >= NS.welcomeAt then NS.welcomeAt = nil; ROOT.welcomed = true; NS.OpenWelcome(true) end
 end
 
 ------------------------------------------------------------
@@ -1799,7 +1831,7 @@ function NS.BuildSettings()
   w:SetScript("OnDragStop", function() w:StopMovingOrSizing() end)
   w:Hide()
   local t = w:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-  t:SetPoint("TOP", w, "TOP", 0, -12); t:SetText("NameplateSCT-Octo "..VERSION)
+  t:SetPoint("TOP", w, "TOP", 0, -12); t:SetText(TITLE.." "..VERSION)
   local x = CreateFrame("Button", nil, w, "UIPanelCloseButton")
   x:SetPoint("TOPRIGHT", w, "TOPRIGHT", -2, -2)
   if UISpecialWindows then table.insert(UISpecialWindows, "NSCTSettings") end   -- Esc closes it
@@ -1931,6 +1963,7 @@ end
 function NS.RefreshUI()
   if NS.RefreshMenu then NS.RefreshMenu() end
   NS.RefreshSettings()
+  if NS.RefreshWelcome then NS.RefreshWelcome() end
 end
 
 ------------------------------------------------------------
@@ -1973,7 +2006,7 @@ ddFrame:SetBackdrop({bgFile="Interface\\Tooltips\\UI-Tooltip-Background", edgeFi
 ddFrame:SetBackdropColor(0,0,0,0.9)
 ddFrame:Hide()
 local ddTitle = ddFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-ddTitle:SetPoint("TOP", ddFrame, "TOP", 0, -10); ddTitle:SetText("NameplateSCT-Octo")
+ddTitle:SetPoint("TOP", ddFrame, "TOP", 0, -10); ddTitle:SetText(TITLE)
 
 local ddButtons = {}
 local function OnOff(v) if v then return "ON" else return "OFF" end end
@@ -2055,7 +2088,7 @@ mmBtn:SetScript("OnClick", function()
 end)
 mmBtn:SetScript("OnEnter", function()
   GameTooltip:SetOwner(mmBtn, "ANCHOR_LEFT")
-  GameTooltip:AddLine("NameplateSCT-Octo", 1, 1, 0)
+  GameTooltip:AddLine(TITLE, 1, 1, 0)
   GameTooltip:AddLine("Left-click: menu", 1, 1, 1)
   GameTooltip:AddLine("Right-click: toggle Personal", 1, 1, 1)
   GameTooltip:AddLine("Drag: move around minimap", 0.8, 0.8, 0.8)
@@ -2074,6 +2107,7 @@ end
 
 -- v3.0 commands live in their own table (keeps the main command handler small)
 local CHANGELOG = {
+  "3.2 - Vanilla name, first-run welcome window (/nsct welcome) with mod check, overkill now crit-sized, works with this client's combat-log field order (overkill + exact targets)",
   "3.1 - fall damage, Thorns / damage shields, separate alert column (procs, cooldowns, low health / mana) with sounds, motion style for every column",
   "3.0 - draggable columns, settings window, profiles + presets, colour sets, hit merging, tags (crit/absorb/resist), proc + cooldown alerts, hide-spell filter, performance cap, /nsct report, remembered icons, version check",
   "2.7 - heals from any source via health bar (bandages), grouped size buttons, credits",
@@ -2248,10 +2282,11 @@ CMD.changelog = function()
   for i=1, table.getn(CHANGELOG) do DEFAULT_CHAT_FRAME:AddMessage("  "..CHANGELOG[i]) end
 end
 CMD.about = function()
-  Msg("NameplateSCT-Octo "..VERSION)
+  Msg(TITLE.." "..VERSION)
   DEFAULT_CHAT_FRAME:AddMessage("  Original addon: Nameplate Scrolling Combat Text by mpstark and Justwait")
   DEFAULT_CHAT_FRAME:AddMessage("  WotLK 3.3.5a port: bkader (MIT). First 1.12 code: Meta AI. Rewritten and extended with Claude.")
   if ROOT.newest then DEFAULT_CHAT_FRAME:AddMessage("  newest version seen from other players: "..ROOT.newest) end
+  NS.OpenWelcome(true)
 end
 CMD.credits = CMD.about
 CMD.report = function()
@@ -2263,13 +2298,138 @@ CMD.report = function()
   local gv, gb = nil, nil
   if GetBuildInfo then gv, gb = GetBuildInfo() end
   Msg("--- report (copy these lines into a bug report) ---")
-  DEFAULT_CHAT_FRAME:AddMessage("NameplateSCT-Octo "..VERSION.." | "..tostring(UnitName("player")).." | client "..tostring(gv).." build "..tostring(gb))
+  DEFAULT_CHAT_FRAME:AddMessage(TITLE.." "..VERSION.." | "..tostring(UnitName("player")).." | client "..tostring(gv).." build "..tostring(gb))
   DEFAULT_CHAT_FRAME:AddMessage("profile "..tostring(NS.cur).." | colors "..tostring(DB.palette).." | merge "..OnOff(DB.mergeHits).." | tags "..OnOff(DB.showTags).." | scroll "..OnOff(DB.personalScroll).." | area "..tostring(DB.area))
   DEFAULT_CHAT_FRAME:AddMessage("SuperWoW SpellInfo: "..yes(SpellInfo).." | Nampower: "..yes(GetNampowerVersion).." | UnitXP: "..yes(UnitXP))
   DEFAULT_CHAT_FRAME:AddMessage("combat log events seen: "..STAT.cl.." | chat lines seen: "..STAT.chat.." | plates "..plateCount.." (with GUID "..plateGuidCount..") | GUID mismatch: "..tostring(guidMismatch))
   DEFAULT_CHAT_FRAME:AddMessage("errors: "..ours.." from this addon, "..others.." from others | numbers on screen: "..table.getn(active))
   if STAT.cl == 0 then DEFAULT_CHAT_FRAME:AddMessage("!! no combat log events seen: ClassicAPI may be missing, damage will rely on chat lines") end
 end
+
+------------------------------------------------------------
+-- WELCOME WINDOW: opens once on the first run, then with /nsct welcome or /nsct about
+------------------------------------------------------------
+local welWin = nil
+local welReg = { status = {}, preset = nil }
+local MOD_ROWS = {
+  { "SuperWoW",   "puts every number on the right mob" },
+  { "ClassicAPI", "combat log: overkill, exact hits" },
+  { "Nampower",   "not used by this addon (just listed)" },
+  { "UnitXP",     "not used by this addon (just listed)" },
+}
+local function ModFound(name)
+  if name == "SuperWoW" then return type(SUPERWOW_VERSION) == "string" or type(SpellInfo) == "function" end
+  if name == "Nampower" then return type(GetNampowerVersion) == "function" end
+  if name == "UnitXP" then return type(UnitXP) == "function" end
+  if name == "ClassicAPI" then
+    if STAT.cl > 0 then return true end                  -- the combat log already reached us
+    if GetNumAddOns and GetAddOnInfo then
+      for i = 1, GetNumAddOns() do
+        local n, _, _, en = GetAddOnInfo(i)
+        if n and en and string.find(n, "ClassicAPI", 1, true) then return true end
+      end
+    end
+  end
+  return false
+end
+local function WFS(parent, font, x, y, w, text, r, g, b)
+  local fs = parent:CreateFontString(nil, "OVERLAY", font)
+  fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+  if w then fs:SetWidth(w) end
+  fs:SetJustifyH("LEFT")
+  if r then fs:SetTextColor(r, g, b) end
+  fs:SetText(text)
+  return fs
+end
+
+function NS.BuildWelcome()
+  local w = CreateFrame("Frame", "NSCTWelcome", UIParent)
+  welWin = w
+  w:SetWidth(400); w:SetHeight(560); w:SetFrameStrata("DIALOG")
+  w:SetPoint("CENTER", UIParent, "CENTER", 0, 10)
+  w:SetBackdrop(BACKDROP); w:SetBackdropColor(0, 0, 0, 0.94)
+  w:SetMovable(true); w:EnableMouse(true); w:RegisterForDrag("LeftButton")
+  w:SetScript("OnDragStart", function() w:StartMoving() end)
+  w:SetScript("OnDragStop", function() w:StopMovingOrSizing() end)
+  w:Hide()
+  if UISpecialWindows then table.insert(UISpecialWindows, "NSCTWelcome") end   -- Esc closes it
+  local x = CreateFrame("Button", nil, w, "UIPanelCloseButton")
+  x:SetPoint("TOPRIGHT", w, "TOPRIGHT", -2, -2)
+
+  local t = w:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  t:SetPoint("TOP", w, "TOP", 0, -16); t:SetText(TITLE)
+  local v = w:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  v:SetPoint("TOP", w, "TOP", 0, -40); v:SetText("Version "..VERSION.." - Beta")
+  local s = w:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  s:SetPoint("TOP", w, "TOP", 0, -57); s:SetText("Combat numbers over enemy nameplates for Vanilla 1.12")
+
+  -- found on your game
+  WFS(w, "GameFontNormal", 16, -82, nil, "Found on your game")
+  for i = 1, table.getn(MOD_ROWS) do
+    local y = -102 - (i-1)*18
+    WFS(w, "GameFontHighlightSmall", 24, y, 80, MOD_ROWS[i][1])
+    welReg.status[i] = WFS(w, "GameFontNormalSmall", 108, y, 70, "")
+    WFS(w, "GameFontDisableSmall", 182, y, 210, MOD_ROWS[i][2])
+  end
+  WFS(w, "GameFontNormalSmall", 16, -180, 368, "Best with SuperWoW + ClassicAPI. Without them the addon still works from the chat lines, just less exact.", 0.8, 0.8, 0.8)
+
+  -- quick start
+  WFS(w, "GameFontNormal", 16, -216, nil, "Quick start")
+  local cmds = {
+    { "/nsct config",  "settings window" },
+    { "/nsct test",    "show test numbers" },
+    { "/nsct unlock",  "move the columns (then /nsct lock)" },
+    { "/nsct welcome", "open this window again" },
+  }
+  for i = 1, table.getn(cmds) do
+    local y = -236 - (i-1)*16
+    WFS(w, "GameFontHighlightSmall", 24, y, 100, cmds[i][1])
+    WFS(w, "GameFontDisableSmall", 126, y, 260, cmds[i][2])
+  end
+  NewBtn(w, "Open Settings", 112, 16,  -310, function() NS.OpenSettings() end)
+  NewBtn(w, "Test numbers",  112, 134, -310, function() NS.DoTest() end)
+  NewBtn(w, "Move columns",  112, 252, -310, function() NS.SetUnlocked(not NS.unlocked) end)
+
+  -- pick a look
+  WFS(w, "GameFontNormal", 16, -348, nil, "Pick a look (optional)")
+  welReg.presetBtn = NewBtn(w, "Preset", 172, 16, -370, function()
+    local cur = 0
+    for i = 1, table.getn(PRESET_ORDER) do if PRESET_ORDER[i] == welReg.preset then cur = i end end
+    welReg.preset = PRESET_ORDER[Mod(cur, table.getn(PRESET_ORDER)) + 1]
+    CMD.preset(welReg.preset)
+  end)
+  welReg.palBtn = NewBtn(w, "Colors", 184, 194, -370, function() CMD.palette("") end)
+  WFS(w, "GameFontDisableSmall", 16, -396, 368, "Colors: okabe is the colorblind-safe set. A preset resets sizes and switches, so pick it first.")
+
+  -- good to know
+  WFS(w, "GameFontNormal", 16, -428, nil, "Good to know")
+  WFS(w, "GameFontHighlightSmall", 24, -448, 360,
+    "Overkill is off by default: /nsct overkill on\nWorks alongside MSBT. If you see double numbers, turn Personal off in one of them.\nTested on OctoWoW / Turtle WoW 1.12.1. Beta: please report bugs with /nsct report.")
+
+  WFS(w, "GameFontDisableSmall", 16, -494, 368,
+    "Original: Nameplate Scrolling Combat Text by mpstark and Justwait. WotLK port: bkader (MIT). First 1.12 code: Meta AI. Extended with Claude.")
+  local c = CreateFrame("Button", nil, w, "UIPanelButtonTemplate")
+  c:SetWidth(110); c:SetHeight(22); c:SetPoint("BOTTOM", w, "BOTTOM", 0, 14)
+  c:SetText("Close"); c:SetScript("OnClick", function() w:Hide() end)
+end
+
+function NS.RefreshWelcome()
+  if not welWin then return end
+  for i = 1, table.getn(MOD_ROWS) do
+    local found = ModFound(MOD_ROWS[i][1])
+    if found then welReg.status[i]:SetText("|cff33ff33Found|r")
+    else welReg.status[i]:SetText("|cffaaaaaaNot found|r") end
+  end
+  welReg.presetBtn:SetText("Preset: "..tostring(welReg.preset or "(click to pick)"))
+  welReg.palBtn:SetText("Colors: "..tostring(DB.palette).." (click)")
+end
+
+function NS.OpenWelcome(force)
+  if not welWin then NS.BuildWelcome() end
+  if welWin:IsShown() and not force then welWin:Hide(); return end
+  NS.RefreshWelcome(); welWin:Show()
+end
+CMD.welcome = function() NS.OpenWelcome() end
 
 SLASH_NSCT1 = "/nsct"; SLASH_NSCT2 = "/nameplatesct"
 SlashCmdList["NSCT"] = function(msg)
@@ -2347,13 +2507,13 @@ SlashCmdList["NSCT"] = function(msg)
       for i=1, table.getn(list) do Msg("  "..name.." -> "..tostring(P[list[i]].guid)) end
     end
   else
-    Msg("--- NameplateSCT-Octo "..VERSION.." ---")
+    Msg("--- "..TITLE.." "..VERSION.." ---")
     Msg("/nsct config = settings window | unlock / lock = move the columns | test | resetpos")
     Msg("/nsct alert (low health / mana + sounds) | style in fountain | proc add X | cd add X")
     Msg("/nsct palette | preset healer | profile save Name | hide <spell> | minhit 50")
     Msg("/nsct size 20 | size in 22 | size aura 16 | heals | dots | overkill | misses | pet | totems | tags | merge | icon")
     Msg("/nsct personal | scroll | area left/right/center or X Y | auras | mana | blizz hide/show | maxnumbers 40")
-    Msg("/nsct report | lines | errors | changelog | about | debug | guid")
+    Msg("/nsct report | lines | errors | changelog | about | welcome | debug | guid")
   end
   NS.RefreshUI()
 end

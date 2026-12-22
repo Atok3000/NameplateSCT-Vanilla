@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.2
+- Renamed to **NameplateSCT-Vanilla** (the folder, `.toc` and `.lua` file names and the saved settings keep the old `NameplateSCT-Octo` names on purpose)
+- Fixed: this client sends the combat log in a different field order. The addon now reads both orders, so the combat log really is used (exact targets, overkill)
+- Overkill (`/nsct overkill on`) is now drawn crit-sized and with the crit motion style, so it no longer looks like a small hit
+- First-run welcome window with a "Found on your game" check (SuperWoW, ClassicAPI, Nampower, UnitXP), quick start, preset and colour buttons, credits. Open it again with `/nsct welcome` or `/nsct about`
+- `/nsct debug` also prints the raw combat-log fields (`RAW` lines) for bug reports
+- Docs: "Best with SuperWoW + ClassicAPI", MSBT wording, folder-name note
+
 ## 3.1
 - Fall damage (and drowning, lava) shows in Personal
 - Thorns, Lightning Shield, Retribution Aura and other damage shields now show over the enemy that hit you (combat log `DAMAGE_SHIELD`, plus the "You reflect N damage to X" chat line as a fallback)
