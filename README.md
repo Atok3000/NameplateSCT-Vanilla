@@ -1,8 +1,10 @@
 # NameplateSCT-Vanilla (beta)
 
-Floating combat text over enemy nameplates for Vanilla WoW (1.12.1).**.
+Floating combat text over enemy nameplates for **Vanilla 1.12** (tested on Turtle WoW / OctoWoW 1.12.1).
 
-- Damage, DoTs, totems, heals and misses pop up over the mob you hit
+> **About the folder name:** the addon is called NameplateSCT-Vanilla, but the folder inside `Interface/AddOns` is still **`NameplateSCT-Octo`** (and so are the `.toc` and `.lua` files). That is on purpose, so existing installs and saved settings keep working. Use the folder from the Release zip as it is; no renaming needed.
+
+- Damage, DoTs, totems, heals and misses pop up over the mob you hit; **overkill** (off by default, `/nsct overkill on`) appears as a crit-sized number on a killing blow
 - Damage taken scrolls in its own column; auras, mana and health you gain (heals, potions, bandages) scroll in a second one, so nothing stacks
 - Crits bigger, small hits smaller, spell and weapon icons, colorblind-friendly colors (cyan = you, orange = totems)
 - Tags after the number: `!` for crits, `(40 absorbed)`, `(glancing)`, `(crushing)`; rapid DoT / totem / pet ticks merge into one number (`60 x3`)
@@ -12,20 +14,20 @@ Floating combat text over enemy nameplates for Vanilla WoW (1.12.1).**.
 - Low health and low mana warnings with a sound you can pick (or turn off)
 - Fall damage (Personal) and Thorns / Lightning Shield / other damage shields that hit the enemy
 - Hides Blizzard's combat text and restores it on logout
-- Compatible with MSBT, tested running both at the same time
+- A welcome window on the first run (`/nsct welcome` opens it again) that checks which helper mods were found on your game
 - One `.lua` and one `.toc`, no libraries
 
 ## Status
 
-Beta. First coded by **Meta AI** (meta.ai), then rewritten and extended by **Claude** (AI), directed by the maintainer's prompts and tested in-game on a **Shaman only**. Other classes are untested. Nobody has reviewed the code line by line, so expect rough edges. Forks and fixes are welcome.
+Beta. Overkill is off by default (`/nsct overkill on`). First coded by **Meta AI** (meta.ai), then rewritten and extended by **Claude** (AI), directed by the maintainer's prompts and tested in-game on a **Shaman only**. Other classes are untested. Nobody has reviewed the code line by line, so expect rough edges. Forks and fixes are welcome.
 
 ## Requirements
 
-A 1.12.1 client with VanillaFixes, **SuperWoW** and **ClassicAPI**. Nampower and UnitXP are optional. Without SuperWoW and ClassicAPI the addon falls back to chat-line parsing, which is less accurate for same-name mobs and totems.
+**Best with SuperWoW + ClassicAPI** on a 1.12.1 client (VanillaFixes recommended). SuperWoW lets every number land on the right mob; ClassicAPI gives the combat log (exact hits, overkill). Nampower and UnitXP are not needed. Without SuperWoW and ClassicAPI the addon still works from the chat lines, but it is less accurate for same-name mobs and totems, and overkill is not available.
 
 ## Install
 
-Delete any old `NameplateSCT-Octo` folder, drop the new one into `Interface/AddOns`, and restart the game. Type `/nsct config` for the settings window, `/nsct` for the command list, or left-click the minimap button (Cleave icon) for the short menu. Right-click it to toggle Personal.
+Delete any old `NameplateSCT-Octo` folder, drop the new one into `Interface/AddOns` (keep the folder name `NameplateSCT-Octo`), and restart the game. A welcome window opens once on the first run. Type `/nsct config` for the settings window, `/nsct` for the command list, or left-click the minimap button (Cleave icon) for the short menu. Right-click it to toggle Personal.
 
 Upgrading from 2.x: your old settings are moved into a profile called `Default` automatically.
 
@@ -54,7 +56,8 @@ Everything also works as `/nameplatesct`. `on/off` is optional; leaving it out t
 | `/nsct maxnumbers 40` | Most numbers on screen at once (performance cap) |
 | `/nsct report` | Prints version, detected mods and counters to paste into a bug report |
 | `/nsct lines` | Prints the last chat lines that mention heals or bandages |
-| `/nsct changelog`, `/nsct about` | Version history and credits |
+| `/nsct welcome` (also `/nsct about`) | Opens the welcome window: mod check, quick start, credits |
+| `/nsct changelog` | Version history |
 | `/nsct test` | Shows sample numbers, including the scroll columns |
 | `/nsct size 20` | Font size of the damage numbers over nameplates |
 | `/nsct size in 22` | Font size of the incoming damage column |
@@ -76,15 +79,11 @@ Include the output of `/nsct report` and `/nsct errors`. For wrong-plate numbers
 
 ## Screenshots
 
-![Damage numbers over a mob](combat.png)
-
-![Settings window](config.png)
-
-![Test Number and Scroll Area](testing.png)
+_None yet. Add pictures to a `screenshots` folder in the repository and link them here (a plain PNG from in-game, one with numbers over a mob and one of the settings window, helps new users most)._
 
 ## Known gaps (good first contributions)
 
-1. Test and fix other classes (Mage, Warrior, Priest and so on), and test at higher levels. So far it was tested mainly on a Shaman, plus low level Druid, Rogue and Paladin characters. Raid compatibility is not confirmed yet.
+1. Test and fix other classes (Mage, Warrior, Rogue, Priest and so on). Everything was tested in-game on a Shaman only.
 2. Font choice and number position (above the plate) are not configurable yet.
 3. The icon list for other classes is a best guess; wrong icons are corrected automatically from your own spellbook and remembered.
 4. Chat-line parsing is English first. Heal lines use the game's own text templates when they exist; the combat log, which does not depend on language, is the main source.
@@ -92,9 +91,8 @@ Include the output of `/nsct report` and `/nsct errors`. For wrong-plate numbers
 6. Overheal is not shown.
 7. Other players' totems can show their damage (the combat log does not say whose totem it is).
 8. Cooldown alerts only cover spells in your spellbook, not items or pet abilities.
-9. Works alongside MSBT (tested together); you can run both, though you may want to turn off duplicate numbers in one of them.
+9. MSBT: it should work alongside this addon. If you see double numbers, turn Personal off in one of them. Not tested much together.
 10. The in-game version check only sees other players of this addon in your party, raid or guild (there is no internet access in the 1.12 client).
-11. Overkill still does not show, even with `/nsct overkill on`. The toggle exists, but the overkill amount is not being displayed yet.
 
 ## Credits
 
